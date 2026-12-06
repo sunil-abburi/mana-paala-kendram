@@ -48,12 +48,10 @@ export const TopBar: React.FC<TopBarProps> = ({ title, subtitle, pincode, onOpen
       </View>
 
       <View style={styles.bottomRow}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title} numberOfLines={1}>
-            {title}
-          </Text>
+        <View style={styles.titleCol}>
+          <Text style={styles.title}>{title}</Text>
           {subtitle ? (
-            <Text style={styles.subtitle} numberOfLines={1}>
+            <Text style={styles.subtitle} numberOfLines={2}>
               {subtitle}
             </Text>
           ) : null}
@@ -128,18 +126,24 @@ const styles = StyleSheet.create({
   },
   bottomRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
   },
+  titleCol: {
+    flex: 1,
+    minWidth: 0,
+  },
   title: {
     color: COLORS.white,
-    fontSize: 21,
+    fontSize: 19,
+    lineHeight: 25,
     fontWeight: '800',
   },
   subtitle: {
     color: COLORS.greenLight,
     fontSize: 12.5,
+    lineHeight: 17,
     marginTop: 2,
   },
   pinBadge: {

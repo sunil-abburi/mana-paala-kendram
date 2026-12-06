@@ -43,12 +43,12 @@ const MainShell: React.FC = () => {
           Alert.alert(
             activeLang === 'te' ? 'కొత్త అప్‌డేట్ అందుబాటులో ఉంది' : 'Update Available',
             activeLang === 'te'
-              ? 'తాజా వెర్షన్ డౌన్‌లోడ్ అయింది. ఇప్పుడే అప్‌డేట్ చేయడానికి రీస్టార్ట్ చేయండి.'
-              : 'A newer version of Mana Paala Kendram is ready. Restart now to apply it.',
+              ? 'తాజా వెర్షన్ డౌన్‌లోడ్ అయింది. ఇప్పుడే వర్తింపజేయడానికి అప్‌డేట్ నొక్కండి.'
+              : 'A newer version of Mana Paala Kendram is ready. Tap Update to apply it.',
             [
               { text: activeLang === 'te' ? 'తర్వాత' : 'Later', style: 'cancel' },
               {
-                text: activeLang === 'te' ? 'ఇప్పుడే రీస్టార్ట్' : 'Restart Now',
+                text: activeLang === 'te' ? 'అప్‌డేట్' : 'Update',
                 onPress: () => {
                   Updates.reloadAsync().catch(() => {});
                 },
