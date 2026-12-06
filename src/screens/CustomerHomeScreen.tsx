@@ -235,6 +235,125 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
         contentContainerStyle={styles.body}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={[COLORS.green]} />}
       >
+        <View style={styles.summaryCard}>
+          <View style={styles.milkBadge}>
+            <Ionicons name="water" size={26} color={COLORS.green} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.billLabel}>
+              {t(lang, 'monthlyBill')} ({monthPrefix} • {bill.deliveredDays}d • {bill.totalLitres}L)
+            </Text>
+            <Text style={styles.billAmount}>
+              ₹{bill.grossAmount}{' '}
+              <Text style={{ fontSize: 14, fontWeight: '700', color: bill.balanceDue > 0 ? COLORS.amberDark : COLORS.green }}>
+                ({bill.balanceDue > 0 ? `Due ₹${bill.balanceDue}` : 'Paid'})
+              </Text>
+            </Text>
+            <Text style={styles.planMeta}>
+              {t(lang, 'dailyPlan')}: {sub.dailyLitres}
+              {t(lang, 'litresShort')} {sub.milkType === 'buffalo' ? t(lang, 'buffaloMilk') : t(lang, 'cowMilk')} • ₹{sub.ratePerLitre}/L
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.dayDetailCard}>
+          <Text style={styles.dayDetailTitle}>
+            {selectedDetails.dateStr}
+            {selectedDetails.dateStr === todayStr ? (lang === 'te' ? ' (ఈ రోజు)' : ' (Today)') : ''}
+          </Text>
+          <Text style={styles.dayDetailText}>
+            {selectedDetails.status === 'delivered'
+              ? lang === 'te'
+                ? `వేసిన పాలు: ${selectedDetails.litres} లీ. • ఖర్చు: ₹${selectedDetails.amount}`
+                : `Delivered: ${selectedDetails.litres}L • Spent: ₹${selectedDetails.amount}`
+              : selectedDetails.status === 'extra'
+                ? selectedDetails.dateStr > todayStr
+                  ? lang === 'te'
+                    ? `బుక్ చేసిన అదనపు ప్లాన్: ${selectedDetails.litres} లీ. (అంచనా ₹${selectedDetails.amount})`
+                    : `Booked Extra Plan: ${selectedDetails.litres}L (Est. ₹${selectedDetails.amount})`
+                  : lang === 'te'
+                    ? `వేసిన పాలు (అదనంతో): ${selectedDetails.litres} లీ. • ఖర్చు: ₹${selectedDetails.amount}`
+                    : `Delivered (with Extra): ${selectedDetails.litres}L • Spent: ₹${selectedDetails.amount}`
+                : selectedDetails.status === 'paused' || selectedDetails.status === 'skipped'
+                  ? lang === 'te'
+                    ? 'పాలు ఆపబడింది / రద్దు • 0 లీ. • ₹0'
+                    : 'Paused / Skipped • 0L • ₹0'
+                  : selectedDetails.status === 'planned'
+                    ? lang === 'te'
+                      ? `సాధారణ ప్లాన్: ${selectedDetails.litres} లీ. (₹${selectedDetails.amount})`
+                      : `Regular Plan: ${selectedDetails.litres}L (₹${selectedDetails.amount})`
+                    : lang === 'te'
+                      ? 'ఈ రోజుకు డెలివరీ నమోదు కాలేదు (₹0)'
+                      : 'No delivery recorded for this date (₹0)'}
+          </Text>
+
+          {selectedDetails.dateStr > todayStr ? (
+            selectedGate.allowed ? (
+              <View style={styles.dayActionsWrap}>
+                <View style={styles.dayActionRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.dayMiniBtn,
+                      selectedDetails.overrideType === 'pause' ? styles.dayMiniCancel : styles.dayMiniPause,
+                    ]}
+                    onPress={() => {
+                      if (selectedDetails.overrideType === 'pause') {
+                        handleCancelOverride(selectedDetails.dateStr);
+                      } else {
+                        requestDailyOverride(sub.id, selectedDetails.dateStr, 'pause');
+                      }
+                    }}
+                  >
+                    <Text style={styles.dayMiniText}>
+                      {selectedDetails.overrideType === 'pause'
+                        ? lang === 'te'
+                          ? 'ఆపడం రద్దు'
+                          : 'Undo Pause'
+                        : lang === 'te'
+                          ? 'ఈ రోజు ఆపు'
+                          : 'Pause Day'}
+                    </Text>
+                  </TouchableOpacity>
+
+                  {selectedDetails.overrideType === 'extra' ? (
+                    <TouchableOpacity
+                      style={[styles.dayMiniBtn, styles.dayMiniCancel]}
+                      onPress={() => handleCancelOverride(selectedDetails.dateStr)}
+                    >
+                      <Text style={styles.dayMiniText}>
+                        {lang === 'te' ? 'అదనం రద్దు' : 'Cancel Extra'}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : (
+                    [0.5, 1, 2].map((ext) => (
+                      <TouchableOpacity
+                        key={ext}
+                        style={[styles.dayMiniBtn, styles.dayMiniExtra]}
+                        onPress={() => requestDailyOverride(sub.id, selectedDetails.dateStr, 'extra', ext)}
+                      >
+                        <Text style={styles.dayMiniText}>+{ext}L</Text>
+                      </TouchableOpacity>
+                    ))
+                  )}
+                </View>
+
+                <TouchableOpacity style={styles.weekPauseBtn} onPress={handlePauseWeekFromSelected}>
+                  <Ionicons name="calendar-outline" size={16} color={COLORS.red} />
+                  <Text style={styles.weekPauseText}>
+                    {lang === 'te'
+                      ? `${selectedDetails.dateStr} నుండి 1 వారం (7 రోజులు) ఆపు`
+                      : `Pause 1 Week (7 Days from ${selectedDetails.dateStr})`}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <Text style={styles.lockedChipText}>
+                {lang === 'te' ? 'రాత్రి 9 గం. గడువు దాటింది (మార్చలేము)' : 'Locked (Past 9:00 PM cut-off)'}
+              </Text>
+            )
+          ) : null}
+        </View>
+
         <View style={styles.calendarCard}>
           <View style={styles.calHeaderRow}>
             <TouchableOpacity style={styles.calNavBtn} onPress={() => shiftCalendarMonth(-1)}>
@@ -250,104 +369,6 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
               ? 'రోజు ఖర్చు చూడటానికి లేదా భవిష్యత్ తేదీలను మార్చడానికి తేదీని నొక్కండి'
               : 'Tap any date for litres & ₹ spent, or tap a future date to pause / add extra'}
           </Text>
-
-          <View style={styles.dayDetailBox}>
-            <Text style={styles.dayDetailTitle}>
-              {selectedDetails.dateStr}
-              {selectedDetails.dateStr === todayStr ? (lang === 'te' ? ' (ఈ రోజు)' : ' (Today)') : ''}
-            </Text>
-            <Text style={styles.dayDetailText}>
-              {selectedDetails.status === 'delivered'
-                ? lang === 'te'
-                  ? `వేసిన పాలు: ${selectedDetails.litres} లీ. • ఖర్చు: ₹${selectedDetails.amount}`
-                  : `Delivered: ${selectedDetails.litres}L • Spent: ₹${selectedDetails.amount}`
-                : selectedDetails.status === 'extra'
-                  ? selectedDetails.dateStr > todayStr
-                    ? lang === 'te'
-                      ? `బుక్ చేసిన అదనపు ప్లాన్: ${selectedDetails.litres} లీ. (అంచనా ₹${selectedDetails.amount})`
-                      : `Booked Extra Plan: ${selectedDetails.litres}L (Est. ₹${selectedDetails.amount})`
-                    : lang === 'te'
-                      ? `వేసిన పాలు (అదనంతో): ${selectedDetails.litres} లీ. • ఖర్చు: ₹${selectedDetails.amount}`
-                      : `Delivered (with Extra): ${selectedDetails.litres}L • Spent: ₹${selectedDetails.amount}`
-                  : selectedDetails.status === 'paused' || selectedDetails.status === 'skipped'
-                    ? lang === 'te'
-                      ? 'పాలు ఆపబడింది / రద్దు • 0 లీ. • ₹0'
-                      : 'Paused / Skipped • 0L • ₹0'
-                    : selectedDetails.status === 'planned'
-                      ? lang === 'te'
-                        ? `సాధారణ ప్లాన్: ${selectedDetails.litres} లీ. (₹${selectedDetails.amount})`
-                        : `Regular Plan: ${selectedDetails.litres}L (₹${selectedDetails.amount})`
-                      : lang === 'te'
-                        ? 'ఈ రోజుకు డెలివరీ నమోదు కాలేదు (₹0)'
-                        : 'No delivery recorded for this date (₹0)'}
-            </Text>
-
-            {selectedDetails.dateStr > todayStr ? (
-              selectedGate.allowed ? (
-                <View style={styles.dayActionsWrap}>
-                  <View style={styles.dayActionRow}>
-                    <TouchableOpacity
-                      style={[
-                        styles.dayMiniBtn,
-                        selectedDetails.overrideType === 'pause' ? styles.dayMiniCancel : styles.dayMiniPause,
-                      ]}
-                      onPress={() => {
-                        if (selectedDetails.overrideType === 'pause') {
-                          handleCancelOverride(selectedDetails.dateStr);
-                        } else {
-                          requestDailyOverride(sub.id, selectedDetails.dateStr, 'pause');
-                        }
-                      }}
-                    >
-                      <Text style={styles.dayMiniText}>
-                        {selectedDetails.overrideType === 'pause'
-                          ? lang === 'te'
-                            ? 'ఆపడం రద్దు'
-                            : 'Undo Pause'
-                          : lang === 'te'
-                            ? 'ఈ రోజు ఆపు'
-                            : 'Pause Day'}
-                      </Text>
-                    </TouchableOpacity>
-
-                    {selectedDetails.overrideType === 'extra' ? (
-                      <TouchableOpacity
-                        style={[styles.dayMiniBtn, styles.dayMiniCancel]}
-                        onPress={() => handleCancelOverride(selectedDetails.dateStr)}
-                      >
-                        <Text style={styles.dayMiniText}>
-                          {lang === 'te' ? 'అదనం రద్దు' : 'Cancel Extra'}
-                        </Text>
-                      </TouchableOpacity>
-                    ) : (
-                      [0.5, 1, 2].map((ext) => (
-                        <TouchableOpacity
-                          key={ext}
-                          style={[styles.dayMiniBtn, styles.dayMiniExtra]}
-                          onPress={() => requestDailyOverride(sub.id, selectedDetails.dateStr, 'extra', ext)}
-                        >
-                          <Text style={styles.dayMiniText}>+{ext}L</Text>
-                        </TouchableOpacity>
-                      ))
-                    )}
-                  </View>
-
-                  <TouchableOpacity style={styles.weekPauseBtn} onPress={handlePauseWeekFromSelected}>
-                    <Ionicons name="calendar-outline" size={16} color={COLORS.red} />
-                    <Text style={styles.weekPauseText}>
-                      {lang === 'te'
-                        ? `${selectedDetails.dateStr} నుండి 1 వారం (7 రోజులు) ఆపు`
-                        : `Pause 1 Week (7 Days from ${selectedDetails.dateStr})`}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <Text style={styles.lockedChipText}>
-                  {lang === 'te' ? 'రాత్రి 9 గం. గడువు దాటింది (మార్చలేము)' : 'Locked (Past 9:00 PM cut-off)'}
-                </Text>
-              )
-            ) : null}
-          </View>
 
           <View style={styles.grid}>
             {dayCells.map((cell) => {
@@ -407,27 +428,6 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
               <View style={[styles.dot, { backgroundColor: COLORS.red }]} />
               <Text style={styles.legendText}>{t(lang, 'paused')}</Text>
             </View>
-          </View>
-        </View>
-
-        <View style={styles.summaryCard}>
-          <View style={styles.milkBadge}>
-            <Ionicons name="water" size={26} color={COLORS.green} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.billLabel}>
-              {t(lang, 'monthlyBill')} ({monthPrefix} • {bill.deliveredDays}d • {bill.totalLitres}L)
-            </Text>
-            <Text style={styles.billAmount}>
-              ₹{bill.grossAmount}{' '}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: bill.balanceDue > 0 ? COLORS.amberDark : COLORS.green }}>
-                ({bill.balanceDue > 0 ? `Due ₹${bill.balanceDue}` : 'Paid'})
-              </Text>
-            </Text>
-            <Text style={styles.planMeta}>
-              {t(lang, 'dailyPlan')}: {sub.dailyLitres}
-              {t(lang, 'litresShort')} {sub.milkType === 'buffalo' ? t(lang, 'buffaloMilk') : t(lang, 'cowMilk')} • ₹{sub.ratePerLitre}/L
-            </Text>
           </View>
         </View>
 
@@ -618,12 +618,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  calHint: { fontSize: 11.5, color: COLORS.muted, marginBottom: 8 },
-  dayDetailBox: {
-    marginBottom: 12,
-    padding: 12,
-    borderRadius: RADII.sm,
-    backgroundColor: COLORS.cream,
+  calHint: { fontSize: 11.5, color: COLORS.muted, marginBottom: 10 },
+  dayDetailCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: RADII.md,
+    padding: 14,
     borderWidth: 1,
     borderColor: COLORS.border,
     gap: 6,
