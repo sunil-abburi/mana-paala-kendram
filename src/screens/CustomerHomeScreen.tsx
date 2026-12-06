@@ -235,27 +235,6 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
         contentContainerStyle={styles.body}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={[COLORS.green]} />}
       >
-        <View style={styles.summaryCard}>
-          <View style={styles.milkBadge}>
-            <Ionicons name="water" size={26} color={COLORS.green} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.billLabel}>
-              {t(lang, 'monthlyBill')} ({monthPrefix} • {bill.deliveredDays}d • {bill.totalLitres}L)
-            </Text>
-            <Text style={styles.billAmount}>
-              ₹{bill.grossAmount}{' '}
-              <Text style={{ fontSize: 14, fontWeight: '700', color: bill.balanceDue > 0 ? COLORS.amberDark : COLORS.green }}>
-                ({bill.balanceDue > 0 ? `Due ₹${bill.balanceDue}` : 'Paid'})
-              </Text>
-            </Text>
-            <Text style={styles.planMeta}>
-              {t(lang, 'dailyPlan')}: {sub.dailyLitres}
-              {t(lang, 'litresShort')} {sub.milkType === 'buffalo' ? t(lang, 'buffaloMilk') : t(lang, 'cowMilk')} • ₹{sub.ratePerLitre}/L
-            </Text>
-          </View>
-        </View>
-
         <View style={styles.calendarCard}>
           <View style={styles.calHeaderRow}>
             <TouchableOpacity style={styles.calNavBtn} onPress={() => shiftCalendarMonth(-1)}>
@@ -271,65 +250,6 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
               ? 'రోజు ఖర్చు చూడటానికి లేదా భవిష్యత్ తేదీలను మార్చడానికి తేదీని నొక్కండి'
               : 'Tap any date for litres & ₹ spent, or tap a future date to pause / add extra'}
           </Text>
-          <View style={styles.grid}>
-            {dayCells.map((cell) => {
-              const isSelected = cell.dStr === selectedDate;
-              const subTxt =
-                cell.status === 'delivered' || cell.status === 'extra'
-                  ? `${cell.litres}L`
-                  : cell.status === 'paused' || cell.status === 'skipped'
-                    ? '0L'
-                    : '';
-              return (
-                <TouchableOpacity
-                  key={cell.dStr}
-                  style={[
-                    styles.dayCell,
-                    cell.badge === 'delivered' && styles.dayDelivered,
-                    cell.badge === 'extra' && styles.dayExtra,
-                    cell.badge === 'paused' && styles.dayPaused,
-                    cell.dStr === todayStr && styles.dayTodayBorder,
-                    isSelected && styles.daySelectedBorder,
-                  ]}
-                  onPress={() => setSelectedDate(cell.dStr)}
-                >
-                  <Text
-                    style={[
-                      styles.dayNum,
-                      (cell.badge === 'delivered' || cell.badge === 'paused') && { color: COLORS.white },
-                    ]}
-                  >
-                    {cell.dayNum}
-                  </Text>
-                  {subTxt ? (
-                    <Text
-                      style={[
-                        styles.dayLitreSub,
-                        (cell.badge === 'delivered' || cell.badge === 'paused') && { color: COLORS.white },
-                      ]}
-                    >
-                      {subTxt}
-                    </Text>
-                  ) : null}
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <View style={styles.legendRow}>
-            <View style={styles.legendItem}>
-              <View style={[styles.dot, { backgroundColor: COLORS.green }]} />
-              <Text style={styles.legendText}>{t(lang, 'delivered')}</Text>
-            </View>
-            <View style={styles.legendItem}>
-              <View style={[styles.dot, { backgroundColor: COLORS.amber }]} />
-              <Text style={styles.legendText}>{t(lang, 'extra')}</Text>
-            </View>
-            <View style={styles.legendItem}>
-              <View style={[styles.dot, { backgroundColor: COLORS.red }]} />
-              <Text style={styles.legendText}>{t(lang, 'paused')}</Text>
-            </View>
-          </View>
 
           <View style={styles.dayDetailBox}>
             <Text style={styles.dayDetailTitle}>
@@ -427,6 +347,87 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
                 </Text>
               )
             ) : null}
+          </View>
+
+          <View style={styles.grid}>
+            {dayCells.map((cell) => {
+              const isSelected = cell.dStr === selectedDate;
+              const subTxt =
+                cell.status === 'delivered' || cell.status === 'extra'
+                  ? `${cell.litres}L`
+                  : cell.status === 'paused' || cell.status === 'skipped'
+                    ? '0L'
+                    : '';
+              return (
+                <TouchableOpacity
+                  key={cell.dStr}
+                  style={[
+                    styles.dayCell,
+                    cell.badge === 'delivered' && styles.dayDelivered,
+                    cell.badge === 'extra' && styles.dayExtra,
+                    cell.badge === 'paused' && styles.dayPaused,
+                    cell.dStr === todayStr && styles.dayTodayBorder,
+                    isSelected && styles.daySelectedBorder,
+                  ]}
+                  onPress={() => setSelectedDate(cell.dStr)}
+                >
+                  <Text
+                    style={[
+                      styles.dayNum,
+                      (cell.badge === 'delivered' || cell.badge === 'paused') && { color: COLORS.white },
+                    ]}
+                  >
+                    {cell.dayNum}
+                  </Text>
+                  {subTxt ? (
+                    <Text
+                      style={[
+                        styles.dayLitreSub,
+                        (cell.badge === 'delivered' || cell.badge === 'paused') && { color: COLORS.white },
+                      ]}
+                    >
+                      {subTxt}
+                    </Text>
+                  ) : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          <View style={styles.legendRow}>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: COLORS.green }]} />
+              <Text style={styles.legendText}>{t(lang, 'delivered')}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: COLORS.amber }]} />
+              <Text style={styles.legendText}>{t(lang, 'extra')}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: COLORS.red }]} />
+              <Text style={styles.legendText}>{t(lang, 'paused')}</Text>
+            </View>
+          </View>
+        </View>
+
+        <View style={styles.summaryCard}>
+          <View style={styles.milkBadge}>
+            <Ionicons name="water" size={26} color={COLORS.green} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.billLabel}>
+              {t(lang, 'monthlyBill')} ({monthPrefix} • {bill.deliveredDays}d • {bill.totalLitres}L)
+            </Text>
+            <Text style={styles.billAmount}>
+              ₹{bill.grossAmount}{' '}
+              <Text style={{ fontSize: 14, fontWeight: '700', color: bill.balanceDue > 0 ? COLORS.amberDark : COLORS.green }}>
+                ({bill.balanceDue > 0 ? `Due ₹${bill.balanceDue}` : 'Paid'})
+              </Text>
+            </Text>
+            <Text style={styles.planMeta}>
+              {t(lang, 'dailyPlan')}: {sub.dailyLitres}
+              {t(lang, 'litresShort')} {sub.milkType === 'buffalo' ? t(lang, 'buffaloMilk') : t(lang, 'cowMilk')} • ₹{sub.ratePerLitre}/L
+            </Text>
           </View>
         </View>
 
@@ -617,9 +618,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  calHint: { fontSize: 11.5, color: COLORS.muted, marginBottom: 10 },
+  calHint: { fontSize: 11.5, color: COLORS.muted, marginBottom: 8 },
   dayDetailBox: {
-    marginTop: 12,
+    marginBottom: 12,
     padding: 12,
     borderRadius: RADII.sm,
     backgroundColor: COLORS.cream,
