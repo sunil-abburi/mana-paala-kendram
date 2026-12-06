@@ -1,25 +1,52 @@
 {
   "expo": {
-    "name": "mana-paala-kendram",
+    "name": "Mana Paala Kendram",
     "slug": "mana-paala-kendram",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.manapaalakendram.app",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Used only when you tap to save your doorstep location for morning milk delivery.",
+        "NSMicrophoneUsageDescription": "Used only when you tap Voice Assistant to speak Telugu or English commands."
+      }
     },
     "android": {
+      "package": "com.manapaalakendram.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#FFFDF7",
+        "foregroundImage": "./assets/android-icon-foreground.png"
       },
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION"
+      ],
       "predictiveBackGestureEnabled": false
     },
     "web": {
       "favicon": "./assets/favicon.png"
-    }
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Used only when you tap to save your doorstep location for morning milk delivery."
+        }
+      ],
+      "expo-notifications",
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "b08caf17-d212-4ff3-8f4e-b47703dd21ef"
+      }
+    },
+    "owner": "sunilchowdary"
   }
 }

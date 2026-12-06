@@ -1,0 +1,417 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { TopBar } from '../components/TopBar';
+import { LocationPicker } from '../components/LocationPicker';
+import { useApp } from '../context/AppContext';
+import { t } from '../i18n/translations';
+import { COLORS, RADII } from '../theme';
+import { addDays, computeMonthlyBill, toDateStr } from '../utils/rules';
+import { validateRequiredText } from '../utils/validation';
+
+interface CustomerHomeScreenProps {
+  onOpenSettings: () => void;
+  onGoVendors: () => void;
+}
+
+export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
+  onOpenSettings,
+  onGoVendors,
+}) => {
+  const {
+    lang,
+    session,
+    vendors,
+    overrides,
+    logs,
+    payments,
+    getCustomerSubscription,
+    requestDailyOverride,
+    clearOverrideForDate,
+    updateDoorstepLocation,
+    refreshCloudData,
+  } = useApp();
+
+  const [refreshing, setRefreshing] = useState(false);
+
+  useEffect(() => {
+    refreshCloudData();
+  }, []);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshCloudData();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const sub = getCustomerSubscription();
+  const [streetInput, setStreetInput] = useState(sub?.street ?? '');
+  const [landmarkInput, setLandmarkInput] = useState(sub?.landmark ?? '');
+  const [latInput, setLatInput] = useState(sub?.doorstepLat ?? 16.235);
+  const [lngInput, setLngInput] = useState(sub?.doorstepLng ?? 80.049);
+  const [streetErr, setStreetErr] = useState('');
+  const [landmarkErr, setLandmarkErr] = useState('');
+
+  useEffect(() => {
+    if (sub) {
+      setStreetInput(sub.street);
+      setLandmarkInput(sub.landmark);
+      setLatInput(sub.doorstepLat);
+      setLngInput(sub.doorstepLng);
+    }
+  }, [sub?.id]);
+
+  const now = new Date();
+  const todayStr = toDateStr(now);
+  const tomorrowStr = toDateStr(addDays(now, 1));
+  const monthPrefix = todayStr.slice(0, 7);
+
+  if (!sub) {
+    return (
+      <View style={styles.screen}>
+        <TopBar
+          title={`${t(lang, 'goodMorning')}, ${session?.name ?? ''}`}
+          pincode={session?.pincode}
+          onOpenSettings={onOpenSettings}
+        />
+        <ScrollView
+          contentContainerStyle={styles.body}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={[COLORS.green]} />}
+        >
+          <View style={styles.freshCard}>
+            <View style={styles.freshIcon}>
+              <Ionicons name="storefront" size={30} color={COLORS.green} />
+            </View>
+            <Text style={styles.freshTitle}>{t(lang, 'freshCustomerTitle')}</Text>
+            <Text style={styles.freshBody}>{t(lang, 'freshCustomerBody')}</Text>
+            <TouchableOpacity style={styles.goVendorsBtn} onPress={onGoVendors}>
+              <Text style={styles.goVendorsText}>{t(lang, 'goVendorsBtn')}</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  const vendor = vendors.find((v) => v.id === sub.vendorId);
+  const bill = computeMonthlyBill(sub, logs, payments, monthPrefix);
+  const tomorrowOverride = overrides.find((o) => o.subscriptionId === sub.id && o.date === tomorrowStr);
+
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const dayCells = Array.from({ length: daysInMonth }, (_, idx) => {
+    const dayNum = idx + 1;
+    const dStr = `${monthPrefix}-${String(dayNum).padStart(2, '0')}`;
+    const log = logs.find((l) => l.subscriptionId === sub.id && l.date === dStr);
+    const ovr = overrides.find((o) => o.subscriptionId === sub.id && o.date === dStr);
+    let badge: 'delivered' | 'extra' | 'paused' | 'none' = 'none';
+    if (log?.status === 'skipped' || ovr?.type === 'pause') badge = 'paused';
+    else if (ovr?.type === 'extra' || (log && log.deliveredLitres > sub.dailyLitres)) badge = 'extra';
+    else if (log?.status === 'delivered') badge = 'delivered';
+    return { dayNum, dStr, badge };
+  });
+
+  const handlePauseToggle = () => {
+    if (tomorrowOverride?.type === 'pause') {
+      clearOverrideForDate(sub.id, tomorrowStr);
+      return;
+    }
+    const res = requestDailyOverride(sub.id, tomorrowStr, 'pause');
+    if (res.messageKey === 'cutoffPassed') {
+      Alert.alert(t(lang, 'appName'), `${t(lang, 'cutoffPassed')} (${res.effectiveDate})`);
+    }
+  };
+
+  const handleExtraTomorrow = () => {
+    const res = requestDailyOverride(sub.id, tomorrowStr, 'extra', 1);
+    if (res.messageKey === 'cutoffPassed') {
+      Alert.alert(t(lang, 'appName'), `${t(lang, 'cutoffPassed')} (${res.effectiveDate})`);
+    } else {
+      Alert.alert(
+        t(lang, 'appName'),
+        lang === 'te' ? `రేపు (${res.effectiveDate}) +1 లీ. అదనపు పాలు బుక్ అయింది.` : `+1L Extra Milk booked for ${res.effectiveDate}.`
+      );
+    }
+  };
+
+  const handleSaveDoorstepGps = () => {
+    const st = streetInput.trim() || sub.street;
+    const lm = landmarkInput.trim() || sub.landmark;
+    let bad = false;
+    if (!validateRequiredText(st, 2)) {
+      setStreetErr(t(lang, 'errStreet'));
+      bad = true;
+    } else setStreetErr('');
+    if (!validateRequiredText(lm, 2)) {
+      setLandmarkErr(t(lang, 'errStreet'));
+      bad = true;
+    } else setLandmarkErr('');
+    if (bad) return;
+
+    updateDoorstepLocation(sub.id, latInput, lngInput, st, lm);
+    Alert.alert(t(lang, 'appName'), t(lang, 'gpsSaved'));
+  };
+
+  return (
+    <View style={styles.screen}>
+      <TopBar
+        title={`${t(lang, 'goodMorning')}, ${session?.name ?? sub.customerName}`}
+        subtitle={lang === 'te' ? vendor?.dairyNameTe : vendor?.dairyName}
+        pincode={sub.pincode}
+        onOpenSettings={onOpenSettings}
+      />
+
+      <ScrollView
+        contentContainerStyle={styles.body}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={handleRefresh} colors={[COLORS.green]} />}
+      >
+        <View style={styles.summaryCard}>
+          <View style={styles.milkBadge}>
+            <Ionicons name="water" size={26} color={COLORS.green} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.billLabel}>{t(lang, 'monthlyBill')}</Text>
+            <Text style={styles.billAmount}>₹{bill.grossAmount}</Text>
+            <Text style={styles.planMeta}>
+              {t(lang, 'dailyPlan')}: {sub.dailyLitres}
+              {t(lang, 'litresShort')} {sub.milkType === 'buffalo' ? t(lang, 'buffaloMilk') : t(lang, 'cowMilk')} • ₹{sub.ratePerLitre}/L
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.calendarCard}>
+          <Text style={styles.cardHeading}>{monthPrefix}</Text>
+          <View style={styles.grid}>
+            {dayCells.map((cell) => (
+              <View
+                key={cell.dStr}
+                style={[
+                  styles.dayCell,
+                  cell.badge === 'delivered' && styles.dayDelivered,
+                  cell.badge === 'extra' && styles.dayExtra,
+                  cell.badge === 'paused' && styles.dayPaused,
+                  cell.dStr === todayStr && styles.dayTodayBorder,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.dayNum,
+                    (cell.badge === 'delivered' || cell.badge === 'paused') && { color: COLORS.white },
+                  ]}
+                >
+                  {cell.dayNum}
+                </Text>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.legendRow}>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: COLORS.green }]} />
+              <Text style={styles.legendText}>{t(lang, 'delivered')}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: COLORS.amber }]} />
+              <Text style={styles.legendText}>{t(lang, 'extra')}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.dot, { backgroundColor: COLORS.red }]} />
+              <Text style={styles.legendText}>{t(lang, 'paused')}</Text>
+            </View>
+          </View>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.pauseBtn, tomorrowOverride?.type === 'pause' && styles.undoPauseBtn]}
+          onPress={handlePauseToggle}
+        >
+          <Ionicons name="pause-circle" size={22} color={COLORS.white} />
+          <Text style={styles.actionBtnText}>
+            {tomorrowOverride?.type === 'pause' ? t(lang, 'pausedTomorrow') : t(lang, 'pauseTomorrow')}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.extraBtn} onPress={handleExtraTomorrow}>
+          <Ionicons name="add-circle" size={22} color={COLORS.white} />
+          <Text style={styles.actionBtnText}>{t(lang, 'extraTomorrow')}</Text>
+        </TouchableOpacity>
+
+        <View style={styles.gpsCard}>
+          <Text style={styles.cardHeading}>{t(lang, 'doorstepTitle')}</Text>
+          <LocationPicker
+            lang={lang}
+            street={streetInput}
+            landmark={landmarkInput}
+            lat={latInput}
+            lng={lngInput}
+            streetError={streetErr}
+            landmarkError={landmarkErr}
+            onChange={(next) => {
+              setStreetInput(next.street);
+              setLandmarkInput(next.landmark);
+              setLatInput(next.lat);
+              setLngInput(next.lng);
+            }}
+          />
+          <TouchableOpacity style={styles.gpsBtn} onPress={handleSaveDoorstepGps}>
+            <Ionicons name="checkmark-circle" size={18} color={COLORS.greenDark} />
+            <Text style={styles.gpsBtnText}>{t(lang, 'saveGpsBtn')}</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: COLORS.cream },
+  body: { padding: 16, paddingBottom: 32, gap: 14 },
+  freshCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: RADII.md,
+    padding: 20,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+  },
+  freshIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: COLORS.greenLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 12,
+  },
+  freshTitle: { fontSize: 18, fontWeight: '800', color: COLORS.slate, textAlign: 'center' },
+  freshBody: { fontSize: 13.5, color: COLORS.muted, lineHeight: 20, marginTop: 10 },
+  goVendorsBtn: {
+    marginTop: 16,
+    width: '100%',
+    backgroundColor: COLORS.green,
+    paddingVertical: 14,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+  },
+  goVendorsText: { color: COLORS.white, fontSize: 15, fontWeight: '800' },
+  summaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: COLORS.white,
+    borderRadius: RADII.md,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  milkBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: COLORS.greenLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  billLabel: { fontSize: 12.5, fontWeight: '700', color: COLORS.muted },
+  billAmount: { fontSize: 28, fontWeight: '800', color: COLORS.slate },
+  planMeta: { fontSize: 13, color: COLORS.green, fontWeight: '600', marginTop: 2 },
+  calendarCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: RADII.md,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  cardHeading: { fontSize: 15, fontWeight: '800', color: COLORS.slate, marginBottom: 10 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  dayCell: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.cream,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  dayDelivered: { backgroundColor: COLORS.green, borderColor: COLORS.green },
+  dayExtra: { backgroundColor: COLORS.amber, borderColor: COLORS.amber },
+  dayPaused: { backgroundColor: COLORS.red, borderColor: COLORS.red },
+  dayTodayBorder: { borderWidth: 2.5, borderColor: COLORS.slate },
+  dayNum: { fontSize: 13.5, fontWeight: '700', color: COLORS.slate },
+  legendRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    marginTop: 14,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+  },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  legendText: { fontSize: 12, fontWeight: '600', color: COLORS.muted },
+  pauseBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.amber,
+    paddingVertical: 15,
+    borderRadius: RADII.pill,
+  },
+  undoPauseBtn: { backgroundColor: COLORS.red },
+  extraBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.green,
+    paddingVertical: 15,
+    borderRadius: RADII.pill,
+  },
+  actionBtnText: { color: COLORS.white, fontSize: 15.5, fontWeight: '800' },
+  gpsCard: {
+    backgroundColor: COLORS.white,
+    borderRadius: RADII.md,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  gpsCoords: { fontSize: 12.5, color: COLORS.muted, marginBottom: 10 },
+  landmarkLabel: { fontSize: 12, fontWeight: '700', color: COLORS.slate, marginBottom: 4 },
+  input: {
+    backgroundColor: COLORS.cream,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADII.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 14,
+    color: COLORS.slate,
+    marginBottom: 6,
+  },
+  errText: { color: COLORS.red, fontSize: 11.5, fontWeight: '600', marginBottom: 6 },
+  gpsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.greenLight,
+    paddingVertical: 12,
+    borderRadius: RADII.pill,
+    marginTop: 4,
+  },
+  gpsBtnText: { color: COLORS.greenDark, fontSize: 14, fontWeight: '800' },
+});
