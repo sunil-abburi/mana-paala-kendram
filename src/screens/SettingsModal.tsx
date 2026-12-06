@@ -48,6 +48,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
   const [profPin, setProfPin] = useState('');
   const [profEmail, setProfEmail] = useState('');
   const [profErrors, setProfErrors] = useState<Record<string, string>>({});
+  const [profAttempted, setProfAttempted] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
 
   const [dairyName, setDairyName] = useState('');
@@ -60,6 +61,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
   const [fssaiNo, setFssaiNo] = useState('');
   const [morningWindow, setMorningWindow] = useState('');
   const [vendorErrors, setVendorErrors] = useState<Record<string, string>>({});
+  const [vendorAttempted, setVendorAttempted] = useState(false);
+
+  const syncErr = (
+    setter: React.Dispatch<React.SetStateAction<Record<string, string>>>,
+    attempted: boolean,
+    field: string,
+    isValid: boolean,
+    errKey: string
+  ) => {
+    setter((prev) => {
+      if (!attempted && !prev[field]) return prev;
+      const next = { ...prev };
+      if (isValid) delete next[field];
+      else next[field] = errKey;
+      return next;
+    });
+  };
 
   useEffect(() => {
     if (visible && session) {
@@ -80,15 +98,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
       setFssaiNo(myVendor.fssaiNo ?? '');
       setMorningWindow(myVendor.morningWindow);
       setVendorErrors({});
+      setVendorAttempted(false);
+    }
+    if (visible && session) {
+      setProfAttempted(false);
     }
   }, [visible, session, myVendor]);
 
   const handleSaveProfile = async () => {
+    setProfAttempted(true);
     const errs: Record<string, string> = {};
-    if (!validateRequiredText(profName, 2)) errs.name = t(lang, 'errName');
-    if (!validateIndianPhone(profPhone)) errs.phone = t(lang, 'errPhone');
-    if (!validatePincode(profPin)) errs.pincode = t(lang, 'errPin');
-    if (!validateOptionalEmail(profEmail)) errs.recoveryEmail = t(lang, 'errEmail');
+    if (!validateRequiredText(profName, 2)) errs.name = 'errName';
+    if (!validateIndianPhone(profPhone)) errs.phone = 'errPhone';
+    if (!validatePincode(profPin)) errs.pincode = 'errPin';
+    if (!validateOptionalEmail(profEmail)) errs.recoveryEmail = 'errEmail';
 
     setProfErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -108,17 +131,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
   };
 
   const handleSaveVendorSettings = () => {
+    setVendorAttempted(true);
     const errs: Record<string, string> = {};
-    if (!validateRequiredText(dairyName, 2)) errs.dairyName = t(lang, 'errDairyName');
+    if (!validateRequiredText(dairyName, 2)) errs.dairyName = 'errDairyName';
     const pinCheck = parseAndValidatePincodes(pincodesRaw);
-    if (!pinCheck.valid) errs.pincodes = t(lang, 'errPincodes');
-    if (!validateRequiredText(areas, 3)) errs.areas = t(lang, 'errStreet');
+    if (!pinCheck.valid) errs.pincodes = 'errPincodes';
+    if (!validateRequiredText(areas, 3)) errs.areas = 'errStreet';
     const bRate = validateMilkRate(buffaloRate);
-    if (!bRate.valid) errs.buffaloRate = t(lang, 'errRate');
+    if (!bRate.valid) errs.buffaloRate = 'errRate';
     const cRate = validateMilkRate(cowRate);
-    if (!cRate.valid) errs.cowRate = t(lang, 'errRate');
-    if (!validateUpiId(upiId)) errs.upiId = t(lang, 'errUpi');
-    if (!validateOptionalFssai(fssaiNo)) errs.fssaiNo = t(lang, 'errFssai');
+    if (!cRate.valid) errs.cowRate = 'errRate';
+    if (!validateUpiId(upiId)) errs.upiId = 'errUpi';
+    if (!validateOptionalFssai(fssaiNo)) errs.fssaiNo = 'errFssai';
 
     setVendorErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -200,41 +224,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
               </Text>
 
               <Text style={styles.label}>{t(lang, 'fullNameLabel')}</Text>
-              <TextInput style={styles.input} value={profName} onChangeText={setProfName} placeholder="Full Name" />
-              {profErrors.name ? <Text style={styles.err}>{profErrors.name}</Text> : null}
+              <TextInput
+                style={styles.input}
+                value={profName}
+                onChangeText={(val) => {
+                  setProfName(val);
+                  syncErr(setProfErrors, profAttempted, 'name', validateRequiredText(val, 2), 'errName');
+                }}
+                placeholder="Full Name"
+              />
+              {profErrors.name ? <Text style={styles.err}>{t(lang, profErrors.name)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'phoneLabel')}</Text>
               <TextInput
                 style={styles.input}
                 value={profPhone}
-                onChangeText={setProfPhone}
+                onChangeText={(val) => {
+                  setProfPhone(val);
+                  syncErr(setProfErrors, profAttempted, 'phone', validateIndianPhone(val), 'errPhone');
+                }}
                 keyboardType="phone-pad"
                 maxLength={10}
                 placeholder="10-digit mobile"
               />
-              {profErrors.phone ? <Text style={styles.err}>{profErrors.phone}</Text> : null}
+              {profErrors.phone ? <Text style={styles.err}>{t(lang, profErrors.phone)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'pincodeLabel')}</Text>
               <TextInput
                 style={styles.input}
                 value={profPin}
-                onChangeText={setProfPin}
+                onChangeText={(val) => {
+                  setProfPin(val);
+                  syncErr(setProfErrors, profAttempted, 'pincode', validatePincode(val), 'errPin');
+                }}
                 keyboardType="number-pad"
                 maxLength={6}
                 placeholder="6-digit PIN"
               />
-              {profErrors.pincode ? <Text style={styles.err}>{profErrors.pincode}</Text> : null}
+              {profErrors.pincode ? <Text style={styles.err}>{t(lang, profErrors.pincode)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'recoveryEmailLabel')}</Text>
               <TextInput
                 style={styles.input}
                 value={profEmail}
-                onChangeText={setProfEmail}
+                onChangeText={(val) => {
+                  setProfEmail(val);
+                  syncErr(setProfErrors, profAttempted, 'recoveryEmail', validateOptionalEmail(val), 'errEmail');
+                }}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 placeholder="optional@email.com"
               />
-              {profErrors.recoveryEmail ? <Text style={styles.err}>{profErrors.recoveryEmail}</Text> : null}
+              {profErrors.recoveryEmail ? <Text style={styles.err}>{t(lang, profErrors.recoveryEmail)}</Text> : null}
 
               <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveProfile} disabled={savingProfile}>
                 <Text style={styles.primaryBtnText}>
@@ -250,19 +291,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
               <Text style={styles.noteText}>{t(lang, 'rateNotice')}</Text>
 
               <Text style={styles.label}>{t(lang, 'dairyNameLabel')}</Text>
-              <TextInput style={styles.input} value={dairyName} onChangeText={setDairyName} placeholder="Sri Lakshmi Dairy" />
-              {vendorErrors.dairyName ? <Text style={styles.err}>{vendorErrors.dairyName}</Text> : null}
+              <TextInput
+                style={styles.input}
+                value={dairyName}
+                onChangeText={(val) => {
+                  setDairyName(val);
+                  syncErr(setVendorErrors, vendorAttempted, 'dairyName', validateRequiredText(val, 2), 'errDairyName');
+                }}
+                placeholder="Sri Lakshmi Dairy"
+              />
+              {vendorErrors.dairyName ? <Text style={styles.err}>{t(lang, vendorErrors.dairyName)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'dairyNameTeLabel')}</Text>
               <TextInput style={styles.input} value={dairyNameTe} onChangeText={setDairyNameTe} placeholder="శ్రీ లక్ష్మి డెయిరీ" />
 
               <Text style={styles.label}>{t(lang, 'servicePinsLabel')}</Text>
-              <TextInput style={styles.input} value={pincodesRaw} onChangeText={setPincodesRaw} placeholder="522408, 522601" />
-              {vendorErrors.pincodes ? <Text style={styles.err}>{vendorErrors.pincodes}</Text> : null}
+              <TextInput
+                style={styles.input}
+                value={pincodesRaw}
+                onChangeText={(val) => {
+                  setPincodesRaw(val);
+                  syncErr(setVendorErrors, vendorAttempted, 'pincodes', parseAndValidatePincodes(val).valid, 'errPincodes');
+                }}
+                placeholder="522408, 522601"
+              />
+              {vendorErrors.pincodes ? <Text style={styles.err}>{t(lang, vendorErrors.pincodes)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'areasLabel')}</Text>
-              <TextInput style={styles.input} value={areas} onChangeText={setAreas} placeholder="Muppalla, Narasaraopet" />
-              {vendorErrors.areas ? <Text style={styles.err}>{vendorErrors.areas}</Text> : null}
+              <TextInput
+                style={styles.input}
+                value={areas}
+                onChangeText={(val) => {
+                  setAreas(val);
+                  syncErr(setVendorErrors, vendorAttempted, 'areas', validateRequiredText(val, 3), 'errStreet');
+                }}
+                placeholder="Muppalla, Narasaraopet"
+              />
+              {vendorErrors.areas ? <Text style={styles.err}>{t(lang, vendorErrors.areas)}</Text> : null}
 
               <View style={styles.twoCol}>
                 <View style={{ flex: 1 }}>
@@ -270,22 +335,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
                   <TextInput
                     style={styles.input}
                     value={buffaloRate}
-                    onChangeText={setBuffaloRate}
+                    onChangeText={(val) => {
+                      setBuffaloRate(val);
+                      syncErr(setVendorErrors, vendorAttempted, 'buffaloRate', validateMilkRate(val).valid, 'errRate');
+                    }}
                     keyboardType="numeric"
                     placeholder="70"
                   />
-                  {vendorErrors.buffaloRate ? <Text style={styles.err}>{vendorErrors.buffaloRate}</Text> : null}
+                  {vendorErrors.buffaloRate ? <Text style={styles.err}>{t(lang, vendorErrors.buffaloRate)}</Text> : null}
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.label}>{t(lang, 'cowRateLabel')}</Text>
                   <TextInput
                     style={styles.input}
                     value={cowRate}
-                    onChangeText={setCowRate}
+                    onChangeText={(val) => {
+                      setCowRate(val);
+                      syncErr(setVendorErrors, vendorAttempted, 'cowRate', validateMilkRate(val).valid, 'errRate');
+                    }}
                     keyboardType="numeric"
                     placeholder="60"
                   />
-                  {vendorErrors.cowRate ? <Text style={styles.err}>{vendorErrors.cowRate}</Text> : null}
+                  {vendorErrors.cowRate ? <Text style={styles.err}>{t(lang, vendorErrors.cowRate)}</Text> : null}
                 </View>
               </View>
 
@@ -293,22 +364,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
               <TextInput
                 style={styles.input}
                 value={upiId}
-                onChangeText={setUpiId}
+                onChangeText={(val) => {
+                  setUpiId(val);
+                  syncErr(setVendorErrors, vendorAttempted, 'upiId', validateUpiId(val), 'errUpi');
+                }}
                 autoCapitalize="none"
                 placeholder="yourname@bank"
               />
-              {vendorErrors.upiId ? <Text style={styles.err}>{vendorErrors.upiId}</Text> : null}
+              {vendorErrors.upiId ? <Text style={styles.err}>{t(lang, vendorErrors.upiId)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'fssaiLabel')}</Text>
               <TextInput
                 style={styles.input}
                 value={fssaiNo}
-                onChangeText={setFssaiNo}
+                onChangeText={(val) => {
+                  setFssaiNo(val);
+                  syncErr(setVendorErrors, vendorAttempted, 'fssaiNo', validateOptionalFssai(val), 'errFssai');
+                }}
                 keyboardType="number-pad"
                 maxLength={14}
                 placeholder="14-digit FSSAI (optional)"
               />
-              {vendorErrors.fssaiNo ? <Text style={styles.err}>{vendorErrors.fssaiNo}</Text> : null}
+              {vendorErrors.fssaiNo ? <Text style={styles.err}>{t(lang, vendorErrors.fssaiNo)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'morningWindowLabel')}</Text>
               <TextInput style={styles.input} value={morningWindow} onChangeText={setMorningWindow} placeholder="5:30 AM – 7:30 AM" />

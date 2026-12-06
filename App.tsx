@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Updates from 'expo-updates';
@@ -21,9 +21,17 @@ const MainShell: React.FC = () => {
   const { loading, session, lang } = useApp();
   const [tab, setTab] = useState<TabKey>('main');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const updateCheckedRef = useRef(false);
 
   useEffect(() => {
     initNotifications();
+  }, []);
+
+  useEffect(() => {
+    if (loading || updateCheckedRef.current) return;
+    updateCheckedRef.current = true;
     if (!__DEV__ && Platform.OS !== 'web' && Updates.isEnabled) {
       (async () => {
         try {
@@ -31,15 +39,16 @@ const MainShell: React.FC = () => {
           if (!check.isAvailable) return;
           const fetched = await Updates.fetchUpdateAsync();
           if (!fetched.isNew) return;
+          const activeLang = langRef.current;
           Alert.alert(
-            lang === 'te' ? 'కొత్త అప్‌డేట్ అందుబాటులో ఉంది' : 'Update Available',
-            lang === 'te'
+            activeLang === 'te' ? 'కొత్త అప్‌డేట్ అందుబాటులో ఉంది' : 'Update Available',
+            activeLang === 'te'
               ? 'తాజా వెర్షన్ డౌన్‌లోడ్ అయింది. ఇప్పుడే అప్‌డేట్ చేయడానికి రీస్టార్ట్ చేయండి.'
               : 'A newer version of Mana Paala Kendram is ready. Restart now to apply it.',
             [
-              { text: lang === 'te' ? 'తర్వాత' : 'Later', style: 'cancel' },
+              { text: activeLang === 'te' ? 'తర్వాత' : 'Later', style: 'cancel' },
               {
-                text: lang === 'te' ? 'ఇప్పుడే రీస్టార్ట్' : 'Restart Now',
+                text: activeLang === 'te' ? 'ఇప్పుడే రీస్టార్ట్' : 'Restart Now',
                 onPress: () => {
                   Updates.reloadAsync().catch(() => {});
                 },
@@ -51,7 +60,7 @@ const MainShell: React.FC = () => {
         }
       })();
     }
-  }, []);
+  }, [loading]);
 
   if (loading) {
     return (

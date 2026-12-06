@@ -209,11 +209,11 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
     const lm = landmarkInput.trim() || sub.landmark;
     let bad = false;
     if (!validateRequiredText(st, 2)) {
-      setStreetErr(t(lang, 'errStreet'));
+      setStreetErr('errStreet');
       bad = true;
     } else setStreetErr('');
     if (!validateRequiredText(lm, 2)) {
-      setLandmarkErr(t(lang, 'errStreet'));
+      setLandmarkErr('errStreet');
       bad = true;
     } else setLandmarkErr('');
     if (bad) return;
@@ -505,13 +505,19 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
             landmark={landmarkInput}
             lat={latInput}
             lng={lngInput}
-            streetError={streetErr}
-            landmarkError={landmarkErr}
+            streetError={streetErr ? t(lang, streetErr) : ''}
+            landmarkError={landmarkErr ? t(lang, landmarkErr) : ''}
             onChange={(next) => {
               setStreetInput(next.street);
               setLandmarkInput(next.landmark);
               setLatInput(next.lat);
               setLngInput(next.lng);
+              if (streetErr) {
+                setStreetErr(validateRequiredText(next.street, 2) ? '' : 'errStreet');
+              }
+              if (landmarkErr) {
+                setLandmarkErr(validateRequiredText(next.landmark, 2) ? '' : 'errStreet');
+              }
             }}
           />
           <TouchableOpacity style={styles.gpsBtn} onPress={handleSaveDoorstepGps}>

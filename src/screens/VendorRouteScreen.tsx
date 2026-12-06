@@ -93,6 +93,7 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
   const [fssaiNo, setFssaiNo] = useState('');
   const [morningWindow, setMorningWindow] = useState('5:30 AM – 7:30 AM');
   const [setupErrors, setSetupErrors] = useState<Record<string, string>>({});
+  const [setupAttempted, setSetupAttempted] = useState(false);
 
   // Add Customer modal state
   const [showAddCustomer, setShowAddCustomer] = useState(false);
@@ -106,19 +107,37 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
   const [custLat, setCustLat] = useState(16.235);
   const [custLng, setCustLng] = useState(80.049);
   const [custErrors, setCustErrors] = useState<Record<string, string>>({});
+  const [custAttempted, setCustAttempted] = useState(false);
+
+  const syncErr = (
+    setter: React.Dispatch<React.SetStateAction<Record<string, string>>>,
+    attempted: boolean,
+    field: string,
+    isValid: boolean,
+    errKey: string
+  ) => {
+    setter((prev) => {
+      if (!attempted && !prev[field]) return prev;
+      const next = { ...prev };
+      if (isValid) delete next[field];
+      else next[field] = errKey;
+      return next;
+    });
+  };
 
   const handleSaveDairySetup = () => {
+    setSetupAttempted(true);
     const errs: Record<string, string> = {};
-    if (!validateRequiredText(dairyName, 2)) errs.dairyName = t(lang, 'errDairyName');
+    if (!validateRequiredText(dairyName, 2)) errs.dairyName = 'errDairyName';
     const pinRes = parseAndValidatePincodes(pincodesRaw);
-    if (!pinRes.valid) errs.pincodes = t(lang, 'errPincodes');
-    if (!validateRequiredText(areas, 3)) errs.areas = t(lang, 'errStreet');
+    if (!pinRes.valid) errs.pincodes = 'errPincodes';
+    if (!validateRequiredText(areas, 3)) errs.areas = 'errStreet';
     const bRate = validateMilkRate(buffaloRate);
-    if (!bRate.valid) errs.buffaloRate = t(lang, 'errRate');
+    if (!bRate.valid) errs.buffaloRate = 'errRate';
     const cRate = validateMilkRate(cowRate);
-    if (!cRate.valid) errs.cowRate = t(lang, 'errRate');
-    if (!validateUpiId(upiId)) errs.upiId = t(lang, 'errUpi');
-    if (!validateOptionalFssai(fssaiNo)) errs.fssaiNo = t(lang, 'errFssai');
+    if (!cRate.valid) errs.cowRate = 'errRate';
+    if (!validateUpiId(upiId)) errs.upiId = 'errUpi';
+    if (!validateOptionalFssai(fssaiNo)) errs.fssaiNo = 'errFssai';
 
     setSetupErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -138,14 +157,15 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
   };
 
   const handleAddCustomer = () => {
+    setCustAttempted(true);
     const errs: Record<string, string> = {};
-    if (!validateRequiredText(custName, 2)) errs.name = t(lang, 'errName');
-    if (!validateIndianPhone(custPhone)) errs.phone = t(lang, 'errPhone');
+    if (!validateRequiredText(custName, 2)) errs.name = 'errName';
+    if (!validateIndianPhone(custPhone)) errs.phone = 'errPhone';
     const litCheck = validateDailyLitres(custLitres);
-    if (!litCheck.valid) errs.litres = t(lang, 'errLitres');
-    if (!validatePincode(custPin)) errs.pin = t(lang, 'errPin');
-    if (!validateRequiredText(custStreet, 2)) errs.street = t(lang, 'errStreet');
-    if (!validateRequiredText(custLandmark, 2)) errs.landmark = t(lang, 'errStreet');
+    if (!litCheck.valid) errs.litres = 'errLitres';
+    if (!validatePincode(custPin)) errs.pin = 'errPin';
+    if (!validateRequiredText(custStreet, 2)) errs.street = 'errStreet';
+    if (!validateRequiredText(custLandmark, 2)) errs.landmark = 'errStreet';
 
     setCustErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -171,6 +191,7 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
     setCustStreet('');
     setCustLandmark('');
     setCustErrors({});
+    setCustAttempted(false);
     setShowAddCustomer(false);
   };
 
@@ -189,19 +210,43 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
             <Text style={styles.setupSub}>{t(lang, 'setupDairyBody')}</Text>
 
             <Text style={styles.label}>{t(lang, 'dairyNameLabel')}</Text>
-            <TextInput style={styles.input} value={dairyName} onChangeText={setDairyName} placeholder="e.g. Sri Lakshmi Dairy" />
-            {setupErrors.dairyName ? <Text style={styles.err}>{setupErrors.dairyName}</Text> : null}
+            <TextInput
+              style={styles.input}
+              value={dairyName}
+              onChangeText={(val) => {
+                setDairyName(val);
+                syncErr(setSetupErrors, setupAttempted, 'dairyName', validateRequiredText(val, 2), 'errDairyName');
+              }}
+              placeholder="e.g. Sri Lakshmi Dairy"
+            />
+            {setupErrors.dairyName ? <Text style={styles.err}>{t(lang, setupErrors.dairyName)}</Text> : null}
 
             <Text style={styles.label}>{t(lang, 'dairyNameTeLabel')}</Text>
             <TextInput style={styles.input} value={dairyNameTe} onChangeText={setDairyNameTe} placeholder="ఉదా: శ్రీ లక్ష్మి డెయిరీ" />
 
             <Text style={styles.label}>{t(lang, 'servicePinsLabel')}</Text>
-            <TextInput style={styles.input} value={pincodesRaw} onChangeText={setPincodesRaw} placeholder="522408, 522601" />
-            {setupErrors.pincodes ? <Text style={styles.err}>{setupErrors.pincodes}</Text> : null}
+            <TextInput
+              style={styles.input}
+              value={pincodesRaw}
+              onChangeText={(val) => {
+                setPincodesRaw(val);
+                syncErr(setSetupErrors, setupAttempted, 'pincodes', parseAndValidatePincodes(val).valid, 'errPincodes');
+              }}
+              placeholder="522408, 522601"
+            />
+            {setupErrors.pincodes ? <Text style={styles.err}>{t(lang, setupErrors.pincodes)}</Text> : null}
 
             <Text style={styles.label}>{t(lang, 'areasLabel')}</Text>
-            <TextInput style={styles.input} value={areas} onChangeText={setAreas} placeholder="Muppalla Main Rd, Narasaraopet" />
-            {setupErrors.areas ? <Text style={styles.err}>{setupErrors.areas}</Text> : null}
+            <TextInput
+              style={styles.input}
+              value={areas}
+              onChangeText={(val) => {
+                setAreas(val);
+                syncErr(setSetupErrors, setupAttempted, 'areas', validateRequiredText(val, 3), 'errStreet');
+              }}
+              placeholder="Muppalla Main Rd, Narasaraopet"
+            />
+            {setupErrors.areas ? <Text style={styles.err}>{t(lang, setupErrors.areas)}</Text> : null}
 
             <View style={styles.twoCol}>
               <View style={{ flex: 1 }}>
@@ -209,22 +254,28 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
                 <TextInput
                   style={styles.input}
                   value={buffaloRate}
-                  onChangeText={setBuffaloRate}
+                  onChangeText={(val) => {
+                    setBuffaloRate(val);
+                    syncErr(setSetupErrors, setupAttempted, 'buffaloRate', validateMilkRate(val).valid, 'errRate');
+                  }}
                   keyboardType="numeric"
                   placeholder="70"
                 />
-                {setupErrors.buffaloRate ? <Text style={styles.err}>{setupErrors.buffaloRate}</Text> : null}
+                {setupErrors.buffaloRate ? <Text style={styles.err}>{t(lang, setupErrors.buffaloRate)}</Text> : null}
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.label}>{t(lang, 'cowRateLabel')}</Text>
                 <TextInput
                   style={styles.input}
                   value={cowRate}
-                  onChangeText={setCowRate}
+                  onChangeText={(val) => {
+                    setCowRate(val);
+                    syncErr(setSetupErrors, setupAttempted, 'cowRate', validateMilkRate(val).valid, 'errRate');
+                  }}
                   keyboardType="numeric"
                   placeholder="60"
                 />
-                {setupErrors.cowRate ? <Text style={styles.err}>{setupErrors.cowRate}</Text> : null}
+                {setupErrors.cowRate ? <Text style={styles.err}>{t(lang, setupErrors.cowRate)}</Text> : null}
               </View>
             </View>
 
@@ -232,22 +283,28 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
             <TextInput
               style={styles.input}
               value={upiId}
-              onChangeText={setUpiId}
+              onChangeText={(val) => {
+                setUpiId(val);
+                syncErr(setSetupErrors, setupAttempted, 'upiId', validateUpiId(val), 'errUpi');
+              }}
               autoCapitalize="none"
               placeholder="yourname@bank"
             />
-            {setupErrors.upiId ? <Text style={styles.err}>{setupErrors.upiId}</Text> : null}
+            {setupErrors.upiId ? <Text style={styles.err}>{t(lang, setupErrors.upiId)}</Text> : null}
 
             <Text style={styles.label}>{t(lang, 'fssaiLabel')}</Text>
             <TextInput
               style={styles.input}
               value={fssaiNo}
-              onChangeText={setFssaiNo}
+              onChangeText={(val) => {
+                setFssaiNo(val);
+                syncErr(setSetupErrors, setupAttempted, 'fssaiNo', validateOptionalFssai(val), 'errFssai');
+              }}
               keyboardType="number-pad"
               maxLength={14}
               placeholder="14-digit FSSAI (optional)"
             />
-            {setupErrors.fssaiNo ? <Text style={styles.err}>{setupErrors.fssaiNo}</Text> : null}
+            {setupErrors.fssaiNo ? <Text style={styles.err}>{t(lang, setupErrors.fssaiNo)}</Text> : null}
 
             <Text style={styles.label}>{t(lang, 'morningWindowLabel')}</Text>
             <TextInput style={styles.input} value={morningWindow} onChangeText={setMorningWindow} />
@@ -548,19 +605,30 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
           <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
             <View style={styles.setupCard}>
               <Text style={styles.label}>{t(lang, 'customerNameLabel')}</Text>
-              <TextInput style={styles.input} value={custName} onChangeText={setCustName} placeholder="Customer name" />
-              {custErrors.name ? <Text style={styles.err}>{custErrors.name}</Text> : null}
+              <TextInput
+                style={styles.input}
+                value={custName}
+                onChangeText={(val) => {
+                  setCustName(val);
+                  syncErr(setCustErrors, custAttempted, 'name', validateRequiredText(val, 2), 'errName');
+                }}
+                placeholder="Customer name"
+              />
+              {custErrors.name ? <Text style={styles.err}>{t(lang, custErrors.name)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'phoneLabel')}</Text>
               <TextInput
                 style={styles.input}
                 value={custPhone}
-                onChangeText={setCustPhone}
+                onChangeText={(val) => {
+                  setCustPhone(val);
+                  syncErr(setCustErrors, custAttempted, 'phone', validateIndianPhone(val), 'errPhone');
+                }}
                 keyboardType="phone-pad"
                 maxLength={10}
                 placeholder="10-digit mobile"
               />
-              {custErrors.phone ? <Text style={styles.err}>{custErrors.phone}</Text> : null}
+              {custErrors.phone ? <Text style={styles.err}>{t(lang, custErrors.phone)}</Text> : null}
 
               <Text style={styles.label}>{t(lang, 'milkTypeLabel')}</Text>
               <View style={styles.twoCol}>
@@ -586,11 +654,14 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
               <TextInput
                 style={styles.input}
                 value={custLitres}
-                onChangeText={setCustLitres}
+                onChangeText={(val) => {
+                  setCustLitres(val);
+                  syncErr(setCustErrors, custAttempted, 'litres', validateDailyLitres(val).valid, 'errLitres');
+                }}
                 keyboardType="decimal-pad"
                 placeholder="1"
               />
-              {custErrors.litres ? <Text style={styles.err}>{custErrors.litres}</Text> : null}
+              {custErrors.litres ? <Text style={styles.err}>{t(lang, custErrors.litres)}</Text> : null}
 
               <LocationPicker
                 lang={lang}
@@ -600,15 +671,20 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
                 showPincode
                 lat={custLat}
                 lng={custLng}
-                streetError={custErrors.street}
-                landmarkError={custErrors.landmark}
-                pincodeError={custErrors.pin}
+                streetError={custErrors.street ? t(lang, custErrors.street) : ''}
+                landmarkError={custErrors.landmark ? t(lang, custErrors.landmark) : ''}
+                pincodeError={custErrors.pin ? t(lang, custErrors.pin) : ''}
                 onChange={(next) => {
                   setCustStreet(next.street);
                   setCustLandmark(next.landmark);
-                  if (next.pincode !== undefined) setCustPin(next.pincode);
+                  if (next.pincode !== undefined) {
+                    setCustPin(next.pincode);
+                    syncErr(setCustErrors, custAttempted, 'pin', validatePincode(next.pincode), 'errPin');
+                  }
                   setCustLat(next.lat);
                   setCustLng(next.lng);
+                  syncErr(setCustErrors, custAttempted, 'street', validateRequiredText(next.street, 2), 'errStreet');
+                  syncErr(setCustErrors, custAttempted, 'landmark', validateRequiredText(next.landmark, 2), 'errStreet');
                 }}
               />
 

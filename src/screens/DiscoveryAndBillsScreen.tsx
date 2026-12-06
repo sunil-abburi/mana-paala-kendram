@@ -62,6 +62,17 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
   const [buyLat, setBuyLat] = useState(16.235);
   const [buyLng, setBuyLng] = useState(80.049);
   const [buyErrors, setBuyErrors] = useState<Record<string, string>>({});
+  const [buyAttempted, setBuyAttempted] = useState(false);
+
+  const syncBuyErr = (field: string, isValid: boolean, errKey: string) => {
+    setBuyErrors((prev) => {
+      if (!buyAttempted && !prev[field]) return prev;
+      const next = { ...prev };
+      if (isValid) delete next[field];
+      else next[field] = errKey;
+      return next;
+    });
+  };
 
   const cleanPin = pinSearch.trim();
   const validPin = isValidIndianPincode(cleanPin);
@@ -106,15 +117,17 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
     setBuyStreet(sub?.street ?? '');
     setBuyLandmark(sub?.landmark ?? '');
     setBuyErrors({});
+    setBuyAttempted(false);
   };
 
   const handleConfirmSubscribe = () => {
     if (!subscribingVendor) return;
+    setBuyAttempted(true);
     const errs: Record<string, string> = {};
     const litCheck = validateDailyLitres(buyLitres);
-    if (!litCheck.valid) errs.litres = t(lang, 'errLitres');
-    if (!validateRequiredText(buyStreet, 2)) errs.street = t(lang, 'errStreet');
-    if (!validateRequiredText(buyLandmark, 2)) errs.landmark = t(lang, 'errStreet');
+    if (!litCheck.valid) errs.litres = 'errLitres';
+    if (!validateRequiredText(buyStreet, 2)) errs.street = 'errStreet';
+    if (!validateRequiredText(buyLandmark, 2)) errs.landmark = 'errStreet';
     setBuyErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -478,11 +491,14 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
                 <TextInput
                   style={styles.input}
                   value={buyLitres}
-                  onChangeText={setBuyLitres}
+                  onChangeText={(val) => {
+                    setBuyLitres(val);
+                    syncBuyErr('litres', validateDailyLitres(val).valid, 'errLitres');
+                  }}
                   keyboardType="decimal-pad"
                   placeholder="1"
                 />
-                {buyErrors.litres ? <Text style={styles.err}>{buyErrors.litres}</Text> : null}
+                {buyErrors.litres ? <Text style={styles.err}>{t(lang, buyErrors.litres)}</Text> : null}
 
                 <LocationPicker
                   lang={lang}
@@ -490,13 +506,15 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
                   landmark={buyLandmark}
                   lat={buyLat}
                   lng={buyLng}
-                  streetError={buyErrors.street}
-                  landmarkError={buyErrors.landmark}
+                  streetError={buyErrors.street ? t(lang, buyErrors.street) : ''}
+                  landmarkError={buyErrors.landmark ? t(lang, buyErrors.landmark) : ''}
                   onChange={(next) => {
                     setBuyStreet(next.street);
                     setBuyLandmark(next.landmark);
                     setBuyLat(next.lat);
                     setBuyLng(next.lng);
+                    syncBuyErr('street', validateRequiredText(next.street, 2), 'errStreet');
+                    syncBuyErr('landmark', validateRequiredText(next.landmark, 2), 'errStreet');
                   }}
                 />
 

@@ -60,6 +60,22 @@ export const WelcomeScreen: React.FC = () => {
   const [pinLookupLabel, setPinLookupLabel] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [registerAttempted, setRegisterAttempted] = useState(false);
+  const [signInAttempted, setSignInAttempted] = useState(false);
+
+  const syncFieldError = (attempted: boolean, field: string, isValid: boolean, errKey: string) => {
+    setErrors((prev) => {
+      if (!attempted && !prev[field]) return prev;
+      const next = { ...prev };
+      delete next.form;
+      if (isValid) {
+        delete next[field];
+      } else {
+        next[field] = errKey;
+      }
+      return next;
+    });
+  };
 
   // Forgot Password modal state
   const [forgotOpen, setForgotOpen] = useState(false);
@@ -96,15 +112,16 @@ export const WelcomeScreen: React.FC = () => {
   }, [pincode, lang]);
 
   const handleRegister = async () => {
+    setRegisterAttempted(true);
     const errs: Record<string, string> = {};
-    if (!validateRequiredText(name, 2)) errs.name = t(lang, 'errName');
-    if (!validateIndianPhone(phone)) errs.phone = t(lang, 'errPhone');
-    if (!validateUsername(username)) errs.username = t(lang, 'errUsername');
-    if (!validatePassword(password)) errs.password = t(lang, 'errPassword');
-    if (password !== confirmPassword) errs.confirmPassword = t(lang, 'errConfirmPassword');
-    if (!validatePincode(pincode)) errs.pincode = t(lang, 'errPin');
-    if (!validateOptionalEmail(recoveryEmail)) errs.recoveryEmail = t(lang, 'errEmail');
-    if (!consentAccepted) errs.consent = t(lang, 'errConsent');
+    if (!validateRequiredText(name, 2)) errs.name = 'errName';
+    if (!validateIndianPhone(phone)) errs.phone = 'errPhone';
+    if (!validateUsername(username)) errs.username = 'errUsername';
+    if (!validatePassword(password)) errs.password = 'errPassword';
+    if (password !== confirmPassword) errs.confirmPassword = 'errConfirmPassword';
+    if (!validatePincode(pincode)) errs.pincode = 'errPin';
+    if (!validateOptionalEmail(recoveryEmail)) errs.recoveryEmail = 'errEmail';
+    if (!consentAccepted) errs.consent = 'errConsent';
 
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -121,7 +138,7 @@ export const WelcomeScreen: React.FC = () => {
         recoveryEmail,
       });
       if (!res.ok) {
-        setErrors({ form: res.customError ?? (res.errorKey ? t(lang, res.errorKey) : 'Signup failed') });
+        setErrors({ form: res.customError ?? res.errorKey ?? 'Signup failed' });
       }
     } finally {
       setSubmitting(false);
@@ -129,9 +146,10 @@ export const WelcomeScreen: React.FC = () => {
   };
 
   const handleSignIn = async () => {
+    setSignInAttempted(true);
     const errs: Record<string, string> = {};
-    if (!validateRequiredText(signInId, 4)) errs.signInId = t(lang, 'errUsername');
-    if (!validatePassword(signInPass)) errs.signInPass = t(lang, 'errPassword');
+    if (!validateRequiredText(signInId, 4)) errs.signInId = 'errUsername';
+    if (!validatePassword(signInPass)) errs.signInPass = 'errPassword';
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -139,7 +157,7 @@ export const WelcomeScreen: React.FC = () => {
     try {
       const res = await signInAccount(signInId, signInPass);
       if (!res.ok) {
-        setErrors({ form: res.customError ?? (res.errorKey ? t(lang, res.errorKey) : 'Sign in failed') });
+        setErrors({ form: res.customError ?? res.errorKey ?? 'Sign in failed' });
       }
     } finally {
       setSubmitting(false);
@@ -166,7 +184,13 @@ export const WelcomeScreen: React.FC = () => {
         <View style={styles.langRow}>
           <TouchableOpacity
             style={[styles.langBtn, lang === 'te' && styles.langBtnActive]}
-            onPress={() => setLanguage('te')}
+            onPress={() => {
+              setLanguage('te');
+              setErrors((prev) => {
+                const { form: _ignored, ...rest } = prev;
+                return rest;
+              });
+            }}
           >
             <Ionicons
               name={lang === 'te' ? 'checkmark-circle' : 'ellipse-outline'}
@@ -180,7 +204,13 @@ export const WelcomeScreen: React.FC = () => {
 
           <TouchableOpacity
             style={[styles.langBtn, lang === 'en' && styles.langBtnActive]}
-            onPress={() => setLanguage('en')}
+            onPress={() => {
+              setLanguage('en');
+              setErrors((prev) => {
+                const { form: _ignored, ...rest } = prev;
+                return rest;
+              });
+            }}
           >
             <Ionicons
               name={lang === 'en' ? 'checkmark-circle' : 'ellipse-outline'}
@@ -198,6 +228,7 @@ export const WelcomeScreen: React.FC = () => {
             style={[styles.modeTab, authMode === 'register' && styles.modeTabActive]}
             onPress={() => {
               setAuthMode('register');
+              setRegisterAttempted(false);
               setErrors({});
             }}
           >
@@ -210,6 +241,7 @@ export const WelcomeScreen: React.FC = () => {
             style={[styles.modeTab, authMode === 'signin' && styles.modeTabActive]}
             onPress={() => {
               setAuthMode('signin');
+              setSignInAttempted(false);
               setErrors({});
             }}
           >
@@ -258,69 +290,90 @@ export const WelcomeScreen: React.FC = () => {
             </TouchableOpacity>
 
             <View style={styles.formCard}>
-              {errors.form ? <Text style={styles.formErr}>{errors.form}</Text> : null}
+              {errors.form ? <Text style={styles.formErr}>{t(lang, errors.form)}</Text> : null}
 
               <Text style={styles.inputLabel}>{t(lang, 'fullNameLabel')}</Text>
               <TextInput
                 style={[styles.input, errors.name ? styles.inputErr : null]}
                 value={name}
-                onChangeText={setName}
+                onChangeText={(val) => {
+                  setName(val);
+                  syncFieldError(registerAttempted, 'name', validateRequiredText(val, 2), 'errName');
+                }}
                 placeholder="Enter your full name"
                 placeholderTextColor="#94A3B8"
               />
-              {errors.name ? <Text style={styles.errText}>{errors.name}</Text> : null}
+              {errors.name ? <Text style={styles.errText}>{t(lang, errors.name)}</Text> : null}
 
               <Text style={styles.inputLabel}>{t(lang, 'phoneLabel')}</Text>
               <TextInput
                 style={[styles.input, errors.phone ? styles.inputErr : null]}
                 value={phone}
-                onChangeText={setPhone}
+                onChangeText={(val) => {
+                  setPhone(val);
+                  syncFieldError(registerAttempted, 'phone', validateIndianPhone(val), 'errPhone');
+                }}
                 keyboardType="phone-pad"
                 maxLength={10}
                 placeholder="10-digit mobile number"
                 placeholderTextColor="#94A3B8"
               />
-              {errors.phone ? <Text style={styles.errText}>{errors.phone}</Text> : null}
+              {errors.phone ? <Text style={styles.errText}>{t(lang, errors.phone)}</Text> : null}
 
               <Text style={styles.inputLabel}>{t(lang, 'usernameLabel')}</Text>
               <TextInput
                 style={[styles.input, errors.username ? styles.inputErr : null]}
                 value={username}
-                onChangeText={setUsername}
+                onChangeText={(val) => {
+                  setUsername(val);
+                  syncFieldError(registerAttempted, 'username', validateUsername(val), 'errUsername');
+                }}
                 autoCapitalize="none"
                 placeholder="min 4 chars (letters/numbers)"
                 placeholderTextColor="#94A3B8"
               />
-              {errors.username ? <Text style={styles.errText}>{errors.username}</Text> : null}
+              {errors.username ? <Text style={styles.errText}>{t(lang, errors.username)}</Text> : null}
 
               <Text style={styles.inputLabel}>{t(lang, 'passwordLabel')}</Text>
               <TextInput
                 style={[styles.input, errors.password ? styles.inputErr : null]}
                 value={password}
-                onChangeText={setPassword}
+                onChangeText={(val) => {
+                  setPassword(val);
+                  syncFieldError(registerAttempted, 'password', validatePassword(val), 'errPassword');
+                  if (registerAttempted || errors.confirmPassword) {
+                    syncFieldError(registerAttempted, 'confirmPassword', val === confirmPassword, 'errConfirmPassword');
+                  }
+                }}
                 secureTextEntry
                 placeholder="min 6 characters"
                 placeholderTextColor="#94A3B8"
               />
-              {errors.password ? <Text style={styles.errText}>{errors.password}</Text> : null}
+              {errors.password ? <Text style={styles.errText}>{t(lang, errors.password)}</Text> : null}
 
               <Text style={styles.inputLabel}>{t(lang, 'confirmPasswordLabel')}</Text>
               <TextInput
                 style={[styles.input, errors.confirmPassword ? styles.inputErr : null]}
                 value={confirmPassword}
-                onChangeText={setConfirmPassword}
+                onChangeText={(val) => {
+                  setConfirmPassword(val);
+                  syncFieldError(registerAttempted, 'confirmPassword', password === val, 'errConfirmPassword');
+                }}
                 secureTextEntry
                 placeholder="re-enter password"
                 placeholderTextColor="#94A3B8"
               />
-              {errors.confirmPassword ? <Text style={styles.errText}>{errors.confirmPassword}</Text> : null}
+              {errors.confirmPassword ? <Text style={styles.errText}>{t(lang, errors.confirmPassword)}</Text> : null}
 
               <Text style={styles.inputLabel}>{t(lang, 'pincodeLabel')}</Text>
               <View style={styles.pinInputRow}>
                 <TextInput
                   style={[styles.input, { flex: 1 }, errors.pincode ? styles.inputErr : null]}
                   value={pincode}
-                  onChangeText={setPincode}
+                  onChangeText={(val) => {
+                    setPincode(val);
+                    syncFieldError(registerAttempted, 'pincode', validatePincode(val), 'errPin');
+                  }}
                   keyboardType="number-pad"
                   maxLength={6}
                   placeholder="522408 or 522601"
@@ -332,6 +385,7 @@ export const WelcomeScreen: React.FC = () => {
                     const res = await detectCurrentAddress();
                     if (res.ok && res.pincode) {
                       setPincode(res.pincode);
+                      syncFieldError(registerAttempted, 'pincode', validatePincode(res.pincode), 'errPin');
                     } else {
                       Alert.alert(t(lang, 'appName'), res.error ?? t(lang, 'errPin'));
                     }
@@ -341,7 +395,7 @@ export const WelcomeScreen: React.FC = () => {
                   <Text style={styles.detectPinText}>{t(lang, 'detectPinBtn')}</Text>
                 </TouchableOpacity>
               </View>
-              {errors.pincode ? <Text style={styles.errText}>{errors.pincode}</Text> : null}
+              {errors.pincode ? <Text style={styles.errText}>{t(lang, errors.pincode)}</Text> : null}
               {pinLookupLabel ? (
                 <Text
                   style={[
@@ -357,17 +411,24 @@ export const WelcomeScreen: React.FC = () => {
               <TextInput
                 style={[styles.input, errors.recoveryEmail ? styles.inputErr : null]}
                 value={recoveryEmail}
-                onChangeText={setRecoveryEmail}
+                onChangeText={(val) => {
+                  setRecoveryEmail(val);
+                  syncFieldError(registerAttempted, 'recoveryEmail', validateOptionalEmail(val), 'errEmail');
+                }}
                 keyboardType="email-address"
                 autoCapitalize="none"
                 placeholder="optional@email.com"
                 placeholderTextColor="#94A3B8"
               />
-              {errors.recoveryEmail ? <Text style={styles.errText}>{errors.recoveryEmail}</Text> : null}
+              {errors.recoveryEmail ? <Text style={styles.errText}>{t(lang, errors.recoveryEmail)}</Text> : null}
 
               <TouchableOpacity
                 style={styles.consentRow}
-                onPress={() => setConsentAccepted(!consentAccepted)}
+                onPress={() => {
+                  const nextVal = !consentAccepted;
+                  setConsentAccepted(nextVal);
+                  syncFieldError(registerAttempted, 'consent', nextVal, 'errConsent');
+                }}
                 accessibilityRole="checkbox"
               >
                 <Ionicons
@@ -377,7 +438,7 @@ export const WelcomeScreen: React.FC = () => {
                 />
                 <Text style={styles.consentText}>{t(lang, 'consentText')}</Text>
               </TouchableOpacity>
-              {errors.consent ? <Text style={styles.errText}>{errors.consent}</Text> : null}
+              {errors.consent ? <Text style={styles.errText}>{t(lang, errors.consent)}</Text> : null}
 
               <TouchableOpacity style={styles.primaryBtn} onPress={handleRegister} disabled={submitting}>
                 <Text style={styles.primaryBtnText}>
@@ -392,29 +453,35 @@ export const WelcomeScreen: React.FC = () => {
           </>
         ) : (
           <View style={styles.formCard}>
-            {errors.form ? <Text style={styles.formErr}>{errors.form}</Text> : null}
+            {errors.form ? <Text style={styles.formErr}>{t(lang, errors.form)}</Text> : null}
 
             <Text style={styles.inputLabel}>{t(lang, 'signInIdentifier')}</Text>
             <TextInput
               style={[styles.input, errors.signInId ? styles.inputErr : null]}
               value={signInId}
-              onChangeText={setSignInId}
+              onChangeText={(val) => {
+                setSignInId(val);
+                syncFieldError(signInAttempted, 'signInId', validateRequiredText(val, 4), 'errUsername');
+              }}
               autoCapitalize="none"
               placeholder="username or 10-digit phone"
               placeholderTextColor="#94A3B8"
             />
-            {errors.signInId ? <Text style={styles.errText}>{errors.signInId}</Text> : null}
+            {errors.signInId ? <Text style={styles.errText}>{t(lang, errors.signInId)}</Text> : null}
 
             <Text style={styles.inputLabel}>{t(lang, 'passwordLabel')}</Text>
             <TextInput
               style={[styles.input, errors.signInPass ? styles.inputErr : null]}
               value={signInPass}
-              onChangeText={setSignInPass}
+              onChangeText={(val) => {
+                setSignInPass(val);
+                syncFieldError(signInAttempted, 'signInPass', validatePassword(val), 'errPassword');
+              }}
               secureTextEntry
               placeholder="••••••"
               placeholderTextColor="#94A3B8"
             />
-            {errors.signInPass ? <Text style={styles.errText}>{errors.signInPass}</Text> : null}
+            {errors.signInPass ? <Text style={styles.errText}>{t(lang, errors.signInPass)}</Text> : null}
 
             <TouchableOpacity style={[styles.primaryBtn, { marginTop: 16 }]} onPress={handleSignIn} disabled={submitting}>
               <Text style={styles.primaryBtnText}>
