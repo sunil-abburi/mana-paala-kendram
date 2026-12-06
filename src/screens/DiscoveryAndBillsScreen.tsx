@@ -148,6 +148,10 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
       lang === 'te'
         ? `మన పాల కేంద్రం బిల్లు (${monthPrefix}): ${sub.customerName} — ${bill.totalLitres} లీ. = ₹${bill.grossAmount}. UPI: ${activeVendor.upiId}`
         : `Mana Paala Kendram Bill (${monthPrefix}): ${sub.customerName} — ${bill.totalLitres}L = Rs ${bill.grossAmount}. UPI: ${activeVendor.upiId}`;
+    if (!activeVendor.phone) {
+      Alert.alert(t(lang, 'appName'), msg);
+      return;
+    }
     Linking.openURL(buildWhatsAppBillUrl(activeVendor.phone, msg)).catch(() => {});
   };
 
@@ -312,10 +316,13 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
             <View style={styles.billActions}>
               {monthPayment?.status !== 'paid' && bill.grossAmount > 0 ? (
                 <TouchableOpacity
-                  style={styles.confirmPayBtn}
+                  style={[styles.confirmPayBtn, monthPayment?.status === 'confirming' && { opacity: 0.65 }]}
+                  disabled={monthPayment?.status === 'confirming'}
                   onPress={() => recordCustomerUpiPaid(sub.id, monthPrefix, bill.balanceDue || bill.grossAmount)}
                 >
-                  <Text style={styles.confirmPayText}>{t(lang, 'markPaidBtn')}</Text>
+                  <Text style={styles.confirmPayText}>
+                    {monthPayment?.status === 'confirming' ? t(lang, 'statusConfirming') : t(lang, 'markPaidBtn')}
+                  </Text>
                 </TouchableOpacity>
               ) : null}
 

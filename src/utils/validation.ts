@@ -24,10 +24,20 @@ export function validateOptionalFssai(fssai: string): boolean {
   return /^[0-9]{14}$/.test(clean);
 }
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 export function validateOptionalEmail(email: string): boolean {
   const clean = email.trim();
   if (!clean) return true;
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
+  return EMAIL_REGEX.test(clean);
+}
+
+export function validateRequiredEmail(email: string): boolean {
+  return EMAIL_REGEX.test(email.trim());
+}
+
+export function validateOtpCode(code: string): boolean {
+  return /^[0-9]{6}$/.test(code.trim());
 }
 
 export function validatePincode(pin: string): boolean {

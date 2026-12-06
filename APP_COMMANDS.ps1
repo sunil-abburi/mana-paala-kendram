@@ -91,6 +91,10 @@ npx eas-cli@latest env:push production --path=.env
 cd C:\APP_PROJECT\VERSION_1\mana-paala-kendram
 npx eas-cli@latest build -p android --profile preview
 
+# [Send 30-Second OTA Update to Existing Preview APK Testers (No APK Rebuild Needed)]
+cd C:\APP_PROJECT\VERSION_1\mana-paala-kendram
+npx eas-cli@latest update --branch preview --message "Update"
+
 # [Production Store Builds]
 npx eas-cli@latest build -p android --profile production
 npx eas-cli@latest build -p ios --profile production

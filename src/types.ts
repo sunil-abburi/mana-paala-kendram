@@ -73,6 +73,7 @@ export interface DailyOverride {
   type: OverrideType;
   extraLitres: number;
   createdAt: string;
+  synced?: boolean;
 }
 
 export type DeliveryStatus = 'delivered' | 'skipped';
@@ -99,6 +100,7 @@ export interface PaymentRecord {
   status: PaymentStatus;
   referenceNote?: string;
   updatedAt: string;
+  synced?: boolean;
 }
 
 export interface VoiceActionProposal {

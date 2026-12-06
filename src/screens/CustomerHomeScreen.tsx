@@ -14,7 +14,13 @@ import { LocationPicker } from '../components/LocationPicker';
 import { useApp } from '../context/AppContext';
 import { t } from '../i18n/translations';
 import { COLORS, RADII } from '../theme';
-import { addDays, computeMonthlyBill, toDateStr } from '../utils/rules';
+import {
+  addDays,
+  canModifyForDate,
+  computeMonthlyBill,
+  getCalendarDayDetails,
+  toDateStr,
+} from '../utils/rules';
 import { validateRequiredText } from '../utils/validation';
 
 interface CustomerHomeScreenProps {
@@ -35,6 +41,7 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
     payments,
     getCustomerSubscription,
     requestDailyOverride,
+    requestMultiDayPause,
     clearOverrideForDate,
     updateDoorstepLocation,
     refreshCloudData,
@@ -75,7 +82,9 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
   const now = new Date();
   const todayStr = toDateStr(now);
   const tomorrowStr = toDateStr(addDays(now, 1));
-  const monthPrefix = todayStr.slice(0, 7);
+  const [calendarMonth, setCalendarMonth] = useState<Date>(() => new Date(now.getFullYear(), now.getMonth(), 1));
+  const [selectedDate, setSelectedDate] = useState<string>(todayStr);
+  const monthPrefix = `${calendarMonth.getFullYear()}-${String(calendarMonth.getMonth() + 1).padStart(2, '0')}`;
 
   if (!sub) {
     return (
@@ -106,26 +115,71 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
 
   const vendor = vendors.find((v) => v.id === sub.vendorId);
   const bill = computeMonthlyBill(sub, logs, payments, monthPrefix);
-  const tomorrowOverride = overrides.find((o) => o.subscriptionId === sub.id && o.date === tomorrowStr);
+  const tomorrowGate = canModifyForDate(tomorrowStr, now, vendor?.cutoffHour ?? 21);
+  const activeBookTargetStr = tomorrowGate.allowed ? tomorrowStr : tomorrowGate.effectiveDate;
+  const activeTargetOverride = overrides.find((o) => o.subscriptionId === sub.id && o.date === activeBookTargetStr);
+  const upcomingOverrides = overrides
+    .filter((o) => o.subscriptionId === sub.id && o.date > todayStr)
+    .sort((a, b) => a.date.localeCompare(b.date));
 
-  const year = now.getFullYear();
-  const month = now.getMonth();
+  const year = calendarMonth.getFullYear();
+  const month = calendarMonth.getMonth();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const dayCells = Array.from({ length: daysInMonth }, (_, idx) => {
     const dayNum = idx + 1;
     const dStr = `${monthPrefix}-${String(dayNum).padStart(2, '0')}`;
-    const log = logs.find((l) => l.subscriptionId === sub.id && l.date === dStr);
-    const ovr = overrides.find((o) => o.subscriptionId === sub.id && o.date === dStr);
-    let badge: 'delivered' | 'extra' | 'paused' | 'none' = 'none';
-    if (log?.status === 'skipped' || ovr?.type === 'pause') badge = 'paused';
-    else if (ovr?.type === 'extra' || (log && log.deliveredLitres > sub.dailyLitres)) badge = 'extra';
-    else if (log?.status === 'delivered') badge = 'delivered';
-    return { dayNum, dStr, badge };
+    const details = getCalendarDayDetails(sub, logs, overrides, dStr, todayStr);
+    return { dayNum, dStr, ...details };
   });
 
+  const selectedDetails = getCalendarDayDetails(sub, logs, overrides, selectedDate, todayStr);
+  const selectedGate = canModifyForDate(selectedDate, now, vendor?.cutoffHour ?? 21);
+
+  const shiftCalendarMonth = (delta: number) => {
+    const next = new Date(year, month + delta, 1);
+    setCalendarMonth(next);
+    const nextPrefix = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`;
+    setSelectedDate(nextPrefix === todayStr.slice(0, 7) ? todayStr : `${nextPrefix}-01`);
+  };
+
+  const handlePauseWeekFromSelected = () => {
+    Alert.alert(
+      lang === 'te' ? '1 వారం పాలు ఆపాలా?' : 'Pause Milk for 1 Week?',
+      lang === 'te'
+        ? `${selectedDate} నుండి వరుసగా 7 రోజులు పాలు ఆపబడతాయి.`
+        : `Pause deliveries for 7 days starting ${selectedDate}?`,
+      [
+        { text: t(lang, 'cancelBtn'), style: 'cancel' },
+        {
+          text: t(lang, 'confirmBtn'),
+          onPress: () => {
+            const res = requestMultiDayPause(sub.id, selectedDate, 7);
+            if (!res.ok) {
+              Alert.alert(t(lang, 'appName'), t(lang, 'cutoffPassed'));
+              return;
+            }
+            Alert.alert(
+              t(lang, 'appName'),
+              lang === 'te'
+                ? `${res.dates[0]} నుండి ${res.dates[res.dates.length - 1]} వరకు (${res.dates.length} రోజులు) పాలు ఆపబడింది.`
+                : `Paused ${res.dates.length} days (${res.dates[0]} to ${res.dates[res.dates.length - 1]}).`
+            );
+          },
+        },
+      ]
+    );
+  };
+
+  const handleCancelOverride = (targetDate: string) => {
+    const res = clearOverrideForDate(sub.id, targetDate);
+    if (!res.ok) {
+      Alert.alert(t(lang, 'appName'), t(lang, 'cutoffPassed'));
+    }
+  };
+
   const handlePauseToggle = () => {
-    if (tomorrowOverride?.type === 'pause') {
-      clearOverrideForDate(sub.id, tomorrowStr);
+    if (activeTargetOverride?.type === 'pause') {
+      handleCancelOverride(activeBookTargetStr);
       return;
     }
     const res = requestDailyOverride(sub.id, tomorrowStr, 'pause');
@@ -135,6 +189,10 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
   };
 
   const handleExtraTomorrow = () => {
+    if (activeTargetOverride?.type === 'extra') {
+      handleCancelOverride(activeBookTargetStr);
+      return;
+    }
     const res = requestDailyOverride(sub.id, tomorrowStr, 'extra', 1);
     if (res.messageKey === 'cutoffPassed') {
       Alert.alert(t(lang, 'appName'), `${t(lang, 'cutoffPassed')} (${res.effectiveDate})`);
@@ -182,8 +240,15 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
             <Ionicons name="water" size={26} color={COLORS.green} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.billLabel}>{t(lang, 'monthlyBill')}</Text>
-            <Text style={styles.billAmount}>₹{bill.grossAmount}</Text>
+            <Text style={styles.billLabel}>
+              {t(lang, 'monthlyBill')} ({monthPrefix} • {bill.deliveredDays}d • {bill.totalLitres}L)
+            </Text>
+            <Text style={styles.billAmount}>
+              ₹{bill.grossAmount}{' '}
+              <Text style={{ fontSize: 14, fontWeight: '700', color: bill.balanceDue > 0 ? COLORS.amberDark : COLORS.green }}>
+                ({bill.balanceDue > 0 ? `Due ₹${bill.balanceDue}` : 'Paid'})
+              </Text>
+            </Text>
             <Text style={styles.planMeta}>
               {t(lang, 'dailyPlan')}: {sub.dailyLitres}
               {t(lang, 'litresShort')} {sub.milkType === 'buffalo' ? t(lang, 'buffaloMilk') : t(lang, 'cowMilk')} • ₹{sub.ratePerLitre}/L
@@ -192,29 +257,63 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
         </View>
 
         <View style={styles.calendarCard}>
-          <Text style={styles.cardHeading}>{monthPrefix}</Text>
+          <View style={styles.calHeaderRow}>
+            <TouchableOpacity style={styles.calNavBtn} onPress={() => shiftCalendarMonth(-1)}>
+              <Ionicons name="chevron-back" size={18} color={COLORS.greenDark} />
+            </TouchableOpacity>
+            <Text style={styles.cardHeading}>{monthPrefix}</Text>
+            <TouchableOpacity style={styles.calNavBtn} onPress={() => shiftCalendarMonth(1)}>
+              <Ionicons name="chevron-forward" size={18} color={COLORS.greenDark} />
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.calHint}>
+            {lang === 'te'
+              ? 'రోజు ఖర్చు చూడటానికి లేదా భవిష్యత్ తేదీలను మార్చడానికి తేదీని నొక్కండి'
+              : 'Tap any date for litres & ₹ spent, or tap a future date to pause / add extra'}
+          </Text>
           <View style={styles.grid}>
-            {dayCells.map((cell) => (
-              <View
-                key={cell.dStr}
-                style={[
-                  styles.dayCell,
-                  cell.badge === 'delivered' && styles.dayDelivered,
-                  cell.badge === 'extra' && styles.dayExtra,
-                  cell.badge === 'paused' && styles.dayPaused,
-                  cell.dStr === todayStr && styles.dayTodayBorder,
-                ]}
-              >
-                <Text
+            {dayCells.map((cell) => {
+              const isSelected = cell.dStr === selectedDate;
+              const subTxt =
+                cell.status === 'delivered' || cell.status === 'extra'
+                  ? `${cell.litres}L`
+                  : cell.status === 'paused' || cell.status === 'skipped'
+                    ? '0L'
+                    : '';
+              return (
+                <TouchableOpacity
+                  key={cell.dStr}
                   style={[
-                    styles.dayNum,
-                    (cell.badge === 'delivered' || cell.badge === 'paused') && { color: COLORS.white },
+                    styles.dayCell,
+                    cell.badge === 'delivered' && styles.dayDelivered,
+                    cell.badge === 'extra' && styles.dayExtra,
+                    cell.badge === 'paused' && styles.dayPaused,
+                    cell.dStr === todayStr && styles.dayTodayBorder,
+                    isSelected && styles.daySelectedBorder,
                   ]}
+                  onPress={() => setSelectedDate(cell.dStr)}
                 >
-                  {cell.dayNum}
-                </Text>
-              </View>
-            ))}
+                  <Text
+                    style={[
+                      styles.dayNum,
+                      (cell.badge === 'delivered' || cell.badge === 'paused') && { color: COLORS.white },
+                    ]}
+                  >
+                    {cell.dayNum}
+                  </Text>
+                  {subTxt ? (
+                    <Text
+                      style={[
+                        styles.dayLitreSub,
+                        (cell.badge === 'delivered' || cell.badge === 'paused') && { color: COLORS.white },
+                      ]}
+                    >
+                      {subTxt}
+                    </Text>
+                  ) : null}
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
           <View style={styles.legendRow}>
@@ -231,21 +330,171 @@ export const CustomerHomeScreen: React.FC<CustomerHomeScreenProps> = ({
               <Text style={styles.legendText}>{t(lang, 'paused')}</Text>
             </View>
           </View>
+
+          <View style={styles.dayDetailBox}>
+            <Text style={styles.dayDetailTitle}>
+              {selectedDetails.dateStr}
+              {selectedDetails.dateStr === todayStr ? (lang === 'te' ? ' (ఈ రోజు)' : ' (Today)') : ''}
+            </Text>
+            <Text style={styles.dayDetailText}>
+              {selectedDetails.status === 'delivered'
+                ? lang === 'te'
+                  ? `వేసిన పాలు: ${selectedDetails.litres} లీ. • ఖర్చు: ₹${selectedDetails.amount}`
+                  : `Delivered: ${selectedDetails.litres}L • Spent: ₹${selectedDetails.amount}`
+                : selectedDetails.status === 'extra'
+                  ? selectedDetails.dateStr > todayStr
+                    ? lang === 'te'
+                      ? `బుక్ చేసిన అదనపు ప్లాన్: ${selectedDetails.litres} లీ. (అంచనా ₹${selectedDetails.amount})`
+                      : `Booked Extra Plan: ${selectedDetails.litres}L (Est. ₹${selectedDetails.amount})`
+                    : lang === 'te'
+                      ? `వేసిన పాలు (అదనంతో): ${selectedDetails.litres} లీ. • ఖర్చు: ₹${selectedDetails.amount}`
+                      : `Delivered (with Extra): ${selectedDetails.litres}L • Spent: ₹${selectedDetails.amount}`
+                  : selectedDetails.status === 'paused' || selectedDetails.status === 'skipped'
+                    ? lang === 'te'
+                      ? 'పాలు ఆపబడింది / రద్దు • 0 లీ. • ₹0'
+                      : 'Paused / Skipped • 0L • ₹0'
+                    : selectedDetails.status === 'planned'
+                      ? lang === 'te'
+                        ? `సాధారణ ప్లాన్: ${selectedDetails.litres} లీ. (₹${selectedDetails.amount})`
+                        : `Regular Plan: ${selectedDetails.litres}L (₹${selectedDetails.amount})`
+                      : lang === 'te'
+                        ? 'ఈ రోజుకు డెలివరీ నమోదు కాలేదు (₹0)'
+                        : 'No delivery recorded for this date (₹0)'}
+            </Text>
+
+            {selectedDetails.dateStr > todayStr ? (
+              selectedGate.allowed ? (
+                <View style={styles.dayActionsWrap}>
+                  <View style={styles.dayActionRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.dayMiniBtn,
+                        selectedDetails.overrideType === 'pause' ? styles.dayMiniCancel : styles.dayMiniPause,
+                      ]}
+                      onPress={() => {
+                        if (selectedDetails.overrideType === 'pause') {
+                          handleCancelOverride(selectedDetails.dateStr);
+                        } else {
+                          requestDailyOverride(sub.id, selectedDetails.dateStr, 'pause');
+                        }
+                      }}
+                    >
+                      <Text style={styles.dayMiniText}>
+                        {selectedDetails.overrideType === 'pause'
+                          ? lang === 'te'
+                            ? 'ఆపడం రద్దు'
+                            : 'Undo Pause'
+                          : lang === 'te'
+                            ? 'ఈ రోజు ఆపు'
+                            : 'Pause Day'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    {selectedDetails.overrideType === 'extra' ? (
+                      <TouchableOpacity
+                        style={[styles.dayMiniBtn, styles.dayMiniCancel]}
+                        onPress={() => handleCancelOverride(selectedDetails.dateStr)}
+                      >
+                        <Text style={styles.dayMiniText}>
+                          {lang === 'te' ? 'అదనం రద్దు' : 'Cancel Extra'}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : (
+                      [0.5, 1, 2].map((ext) => (
+                        <TouchableOpacity
+                          key={ext}
+                          style={[styles.dayMiniBtn, styles.dayMiniExtra]}
+                          onPress={() => requestDailyOverride(sub.id, selectedDetails.dateStr, 'extra', ext)}
+                        >
+                          <Text style={styles.dayMiniText}>+{ext}L</Text>
+                        </TouchableOpacity>
+                      ))
+                    )}
+                  </View>
+
+                  <TouchableOpacity style={styles.weekPauseBtn} onPress={handlePauseWeekFromSelected}>
+                    <Ionicons name="calendar-outline" size={16} color={COLORS.red} />
+                    <Text style={styles.weekPauseText}>
+                      {lang === 'te'
+                        ? `${selectedDetails.dateStr} నుండి 1 వారం (7 రోజులు) ఆపు`
+                        : `Pause 1 Week (7 Days from ${selectedDetails.dateStr})`}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                <Text style={styles.lockedChipText}>
+                  {lang === 'te' ? 'రాత్రి 9 గం. గడువు దాటింది (మార్చలేము)' : 'Locked (Past 9:00 PM cut-off)'}
+                </Text>
+              )
+            ) : null}
+          </View>
         </View>
 
+        {upcomingOverrides.length > 0 ? (
+          <View style={styles.upcomingCard}>
+            <Text style={styles.upcomingTitle}>
+              {lang === 'te' ? 'రాబోయే బుకింగ్ మార్పులు' : 'Upcoming Scheduled Changes'}
+            </Text>
+            {upcomingOverrides.map((ovr) => {
+              const canUndo = canModifyForDate(ovr.date, now, vendor?.cutoffHour ?? 21).allowed;
+              return (
+                <View key={ovr.date} style={styles.upcomingRow}>
+                  <Text style={styles.upcomingText}>
+                    {ovr.date}:{' '}
+                    {ovr.type === 'pause'
+                      ? lang === 'te'
+                        ? 'పాలు ఆపబడింది (0L)'
+                        : 'Paused (0L)'
+                      : lang === 'te'
+                        ? `+${ovr.extraLitres} లీ. అదనం`
+                        : `+${ovr.extraLitres}L Extra`}
+                    {ovr.synced === false ? ' (Pending Sync)' : ''}
+                  </Text>
+                  {canUndo ? (
+                    <TouchableOpacity style={styles.undoChip} onPress={() => handleCancelOverride(ovr.date)}>
+                      <Text style={styles.undoChipText}>{t(lang, 'cancelBtn')}</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={styles.lockedChipText}>{lang === 'te' ? 'లాక్ (9 PM)' : 'Locked'}</Text>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+
         <TouchableOpacity
-          style={[styles.pauseBtn, tomorrowOverride?.type === 'pause' && styles.undoPauseBtn]}
+          style={[styles.pauseBtn, activeTargetOverride?.type === 'pause' && styles.undoPauseBtn]}
           onPress={handlePauseToggle}
         >
           <Ionicons name="pause-circle" size={22} color={COLORS.white} />
           <Text style={styles.actionBtnText}>
-            {tomorrowOverride?.type === 'pause' ? t(lang, 'pausedTomorrow') : t(lang, 'pauseTomorrow')}
+            {activeTargetOverride?.type === 'pause'
+              ? `${t(lang, 'pausedTomorrow')} (${activeBookTargetStr})`
+              : tomorrowGate.allowed
+                ? t(lang, 'pauseTomorrow')
+                : lang === 'te'
+                  ? `ఎల్లుండి (${activeBookTargetStr}) పాలు ఆపండి`
+                  : `Pause Day After (${activeBookTargetStr})`}
           </Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.extraBtn} onPress={handleExtraTomorrow}>
+        <TouchableOpacity
+          style={[styles.extraBtn, activeTargetOverride?.type === 'extra' && styles.undoPauseBtn]}
+          onPress={handleExtraTomorrow}
+        >
           <Ionicons name="add-circle" size={22} color={COLORS.white} />
-          <Text style={styles.actionBtnText}>{t(lang, 'extraTomorrow')}</Text>
+          <Text style={styles.actionBtnText}>
+            {activeTargetOverride?.type === 'extra'
+              ? lang === 'te'
+                ? `${activeBookTargetStr} అదనపు పాలు రద్దు చేయండి`
+                : `Cancel +1L Extra (${activeBookTargetStr})`
+              : tomorrowGate.allowed
+                ? t(lang, 'extraTomorrow')
+                : lang === 'te'
+                  ? `ఎల్లుండి (${activeBookTargetStr}) +1 లీ. అదనం`
+                  : `+1L Extra Day After (${activeBookTargetStr})`}
+          </Text>
         </TouchableOpacity>
 
         <View style={styles.gpsCard}>
@@ -337,9 +586,9 @@ const styles = StyleSheet.create({
   cardHeading: { fontSize: 15, fontWeight: '800', color: COLORS.slate, marginBottom: 10 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   dayCell: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 42,
+    height: 44,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: COLORS.cream,
@@ -349,8 +598,50 @@ const styles = StyleSheet.create({
   dayDelivered: { backgroundColor: COLORS.green, borderColor: COLORS.green },
   dayExtra: { backgroundColor: COLORS.amber, borderColor: COLORS.amber },
   dayPaused: { backgroundColor: COLORS.red, borderColor: COLORS.red },
-  dayTodayBorder: { borderWidth: 2.5, borderColor: COLORS.slate },
-  dayNum: { fontSize: 13.5, fontWeight: '700', color: COLORS.slate },
+  dayTodayBorder: { borderWidth: 2, borderColor: COLORS.slate },
+  daySelectedBorder: { borderWidth: 2.5, borderColor: COLORS.greenDark },
+  dayNum: { fontSize: 13, fontWeight: '800', color: COLORS.slate, lineHeight: 15 },
+  dayLitreSub: { fontSize: 9.5, fontWeight: '700', color: COLORS.slate, lineHeight: 11 },
+  calHeaderRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 },
+  calNavBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.greenLight,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  calHint: { fontSize: 11.5, color: COLORS.muted, marginBottom: 10 },
+  dayDetailBox: {
+    marginTop: 12,
+    padding: 12,
+    borderRadius: RADII.sm,
+    backgroundColor: COLORS.cream,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    gap: 6,
+  },
+  dayDetailTitle: { fontSize: 13.5, fontWeight: '800', color: COLORS.slate },
+  dayDetailText: { fontSize: 13, fontWeight: '700', color: COLORS.greenDark },
+  dayActionsWrap: { gap: 8, marginTop: 4 },
+  dayActionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  dayMiniBtn: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: RADII.pill },
+  dayMiniPause: { backgroundColor: COLORS.amber },
+  dayMiniExtra: { backgroundColor: COLORS.green },
+  dayMiniCancel: { backgroundColor: COLORS.red },
+  dayMiniText: { color: COLORS.white, fontSize: 12, fontWeight: '800' },
+  weekPauseBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.red,
+    borderRadius: RADII.pill,
+    paddingVertical: 8,
+  },
+  weekPauseText: { color: COLORS.red, fontSize: 12.5, fontWeight: '800' },
   legendRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
@@ -414,4 +705,25 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   gpsBtnText: { color: COLORS.greenDark, fontSize: 14, fontWeight: '800' },
+  upcomingCard: {
+    backgroundColor: COLORS.amberLight,
+    borderRadius: RADII.md,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: COLORS.amber,
+    gap: 8,
+  },
+  upcomingTitle: { fontSize: 13, fontWeight: '800', color: COLORS.amberDark },
+  upcomingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  upcomingText: { flex: 1, fontSize: 13, fontWeight: '700', color: COLORS.slate },
+  undoChip: {
+    backgroundColor: COLORS.white,
+    borderWidth: 1,
+    borderColor: COLORS.red,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  undoChipText: { fontSize: 12, fontWeight: '800', color: COLORS.red },
+  lockedChipText: { fontSize: 11.5, fontWeight: '700', color: COLORS.muted },
 });

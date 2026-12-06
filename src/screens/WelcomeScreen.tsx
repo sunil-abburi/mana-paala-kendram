@@ -30,11 +30,7 @@ import { lookupIndianPincode } from '../utils/pincodeLookup';
 import { detectCurrentAddress } from '../utils/locationService';
 import { isCloudConfigured } from '../services/supabaseClient';
 
-interface WelcomeScreenProps {
-  onOpenSettings: () => void;
-}
-
-export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onOpenSettings }) => {
+export const WelcomeScreen: React.FC = () => {
   const {
     lang,
     setLanguage,
@@ -43,6 +39,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onOpenSettings }) 
     registerAccount,
     signInAccount,
     requestPasswordReset,
+    confirmPasswordResetOtp,
   } = useApp();
 
   const [authMode, setAuthMode] = useState<'register' | 'signin'>(
@@ -70,6 +67,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onOpenSettings }) 
   const [resetPhone, setResetPhone] = useState('');
   const [resetUser, setResetUser] = useState('');
   const [resetNewPass, setResetNewPass] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [resetCloudNewPass, setResetCloudNewPass] = useState('');
+  const [resetSent, setResetSent] = useState(false);
+  const [resetOk, setResetOk] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
   const [resetMsg, setResetMsg] = useState('');
 
   useEffect(() => {
@@ -150,17 +152,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onOpenSettings }) 
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
-        <View style={styles.topUtilityRow}>
-          <TouchableOpacity
-            style={styles.cloudSettingsBtn}
-            onPress={onOpenSettings}
-            accessibilityRole="button"
-          >
-            <Ionicons name="settings-outline" size={18} color={COLORS.greenDark} />
-            <Text style={styles.cloudSettingsText}>{t(lang, 'settingsTitle')}</Text>
-          </TouchableOpacity>
-        </View>
-
         <View style={styles.heroCard}>
           <Image
             source={require('../../assets/icon.png')}
@@ -435,6 +426,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onOpenSettings }) 
               style={styles.forgotLinkBtn}
               onPress={() => {
                 setResetMsg('');
+                setResetOk(false);
+                setResetSent(false);
+                setResetCode('');
+                setResetCloudNewPass('');
                 setForgotOpen(true);
               }}
             >
@@ -468,13 +463,67 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onOpenSettings }) 
                   />
                   <TouchableOpacity
                     style={styles.primaryBtn}
+                    disabled={resetBusy}
                     onPress={async () => {
-                      const res = await requestPasswordReset({ email: resetEmail });
-                      setResetMsg(res.message);
+                      setResetBusy(true);
+                      try {
+                        const res = await requestPasswordReset({ email: resetEmail });
+                        setResetOk(res.ok);
+                        setResetSent(res.ok);
+                        setResetMsg(res.message);
+                      } finally {
+                        setResetBusy(false);
+                      }
                     }}
                   >
-                    <Text style={styles.primaryBtnText}>{t(lang, 'sendResetBtn')}</Text>
+                    <Text style={styles.primaryBtnText}>{resetBusy ? '...' : t(lang, 'sendResetBtn')}</Text>
                   </TouchableOpacity>
+                  {resetSent ? (
+                    <>
+                      <Text style={[styles.inputLabel, { marginTop: 14 }]}>{t(lang, 'resetCodeLabel')}</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={resetCode}
+                        onChangeText={setResetCode}
+                        keyboardType="number-pad"
+                        maxLength={6}
+                        placeholder="6-digit code"
+                      />
+                      <Text style={styles.inputLabel}>{t(lang, 'resetNewPassLabel')}</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={resetCloudNewPass}
+                        onChangeText={setResetCloudNewPass}
+                        secureTextEntry
+                        placeholder="min 6 characters"
+                      />
+                      <TouchableOpacity
+                        style={styles.primaryBtn}
+                        disabled={resetBusy}
+                        onPress={async () => {
+                          setResetBusy(true);
+                          try {
+                            const res = await confirmPasswordResetOtp({
+                              email: resetEmail,
+                              code: resetCode,
+                              newPassword: resetCloudNewPass,
+                            });
+                            setResetOk(res.ok);
+                            setResetMsg(res.message);
+                            if (res.ok) {
+                              setResetSent(false);
+                              setResetCode('');
+                              setResetCloudNewPass('');
+                            }
+                          } finally {
+                            setResetBusy(false);
+                          }
+                        }}
+                      >
+                        <Text style={styles.primaryBtnText}>{resetBusy ? '...' : t(lang, 'verifyResetBtn')}</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : null}
                 </>
               ) : (
                 <>
@@ -505,21 +554,30 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onOpenSettings }) 
                   />
                   <TouchableOpacity
                     style={styles.primaryBtn}
+                    disabled={resetBusy}
                     onPress={async () => {
-                      const res = await requestPasswordReset({
-                        phone: resetPhone,
-                        username: resetUser,
-                        newPassword: resetNewPass,
-                      });
-                      setResetMsg(res.message);
+                      setResetBusy(true);
+                      try {
+                        const res = await requestPasswordReset({
+                          phone: resetPhone,
+                          username: resetUser,
+                          newPassword: resetNewPass,
+                        });
+                        setResetOk(res.ok);
+                        setResetMsg(res.message);
+                      } finally {
+                        setResetBusy(false);
+                      }
                     }}
                   >
-                    <Text style={styles.primaryBtnText}>{t(lang, 'sendResetBtn')}</Text>
+                    <Text style={styles.primaryBtnText}>{resetBusy ? '...' : t(lang, 'sendResetBtn')}</Text>
                   </TouchableOpacity>
                 </>
               )}
               {resetMsg ? (
-                <Text style={[styles.errText, { color: COLORS.greenDark, marginTop: 10 }]}>{resetMsg}</Text>
+                <Text style={[styles.errText, { color: resetOk ? COLORS.greenDark : COLORS.red, marginTop: 10 }]}>
+                  {resetMsg}
+                </Text>
               ) : null}
             </View>
           </ScrollView>
@@ -531,19 +589,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ onOpenSettings }) 
 
 const styles = StyleSheet.create({
   container: { padding: 20, paddingBottom: 40 },
-  topUtilityRow: { flexDirection: 'row', justifyContent: 'flex-end', marginBottom: 4 },
-  cloudSettingsBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: COLORS.greenLight,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: RADII.pill,
-  },
-  cloudSettingsText: { fontSize: 12, fontWeight: '700', color: COLORS.greenDark },
   heroCard: { alignItems: 'center', marginTop: 4, marginBottom: 14 },
   logo: { width: 84, height: 84, borderRadius: 22, marginBottom: 8 },
   title: { fontSize: 25, fontWeight: '800', color: COLORS.slate, textAlign: 'center' },

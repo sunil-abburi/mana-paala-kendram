@@ -3,6 +3,12 @@
     "name": "Mana Paala Kendram",
     "slug": "mana-paala-kendram",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "sdkVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/b08caf17-d212-4ff3-8f4e-b47703dd21ef"
+    },
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",

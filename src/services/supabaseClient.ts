@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { validateOtpCode, validatePassword, validateRequiredEmail } from '../utils/validation';
 import {
   CloudConfig,
   DailyOverride,
@@ -163,13 +164,102 @@ export async function cloudSignUp(
 
 export async function cloudSendPasswordReset(
   cfg: CloudConfig,
-  email: string
+  email: string,
+  lang: Language = 'en'
 ): Promise<{ ok: boolean; message: string }> {
   const client = getSupabaseClient(cfg);
   if (!client) return { ok: false, message: 'Cloud not configured.' };
-  const { error } = await client.auth.resetPasswordForEmail(email.trim().toLowerCase());
+  const cleanEmail = email.trim().toLowerCase();
+  if (!validateRequiredEmail(cleanEmail)) {
+    return {
+      ok: false,
+      message:
+        lang === 'te'
+          ? 'సరైన రికవరీ ఇమెయిల్ చిరునామా నమోదు చేయండి.'
+          : 'Enter a valid Recovery Email address.',
+    };
+  }
+
+  const { data: rpcEmail, error: rpcErr } = await client.rpc('resolve_login_email', {
+    p_identifier: cleanEmail,
+  });
+  if (rpcErr || typeof rpcEmail !== 'string' || rpcEmail.trim().toLowerCase() !== cleanEmail) {
+    return {
+      ok: false,
+      message:
+        lang === 'te'
+          ? 'ఈ రికవరీ ఇమెయిల్‌తో ఏ ఖాతా నమోదు కాలేదు. ఫోన్-మాత్రమే ఖాతా అయితే sunil.abburi.tech@gmail.com కు మెయిల్ చేయండి.'
+          : 'No account is registered with this Recovery Email. Phone-only accounts can contact sunil.abburi.tech@gmail.com.',
+    };
+  }
+
+  const { error } = await client.auth.resetPasswordForEmail(cleanEmail);
   if (error) return { ok: false, message: error.message };
-  return { ok: true, message: 'Password reset link sent to your email.' };
+  return {
+    ok: true,
+    message:
+      lang === 'te'
+        ? '6-అంకెల రీసెట్ కోడ్ మీ ఇమెయిల్‌కు పంపబడింది. ఇన్‌బాక్స్ / Spam ఫోల్డర్ చూడండి.'
+        : '6-digit reset code sent! Check your Inbox and Spam folder.',
+  };
+}
+
+export async function cloudVerifyRecoveryAndSetPassword(
+  cfg: CloudConfig,
+  email: string,
+  token: string,
+  newPassword: string,
+  lang: Language = 'en'
+): Promise<{ ok: boolean; message: string }> {
+  const client = getSupabaseClient(cfg);
+  if (!client) return { ok: false, message: 'Cloud not configured.' };
+
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanToken = token.trim();
+  if (!validateRequiredEmail(cleanEmail)) {
+    return {
+      ok: false,
+      message: lang === 'te' ? 'సరైన రికవరీ ఇమెయిల్ నమోదు చేయండి.' : 'Enter a valid Recovery Email.',
+    };
+  }
+  if (!validateOtpCode(cleanToken)) {
+    return {
+      ok: false,
+      message: lang === 'te' ? 'ఇమెయిల్‌లో వచ్చిన 6-అంకెల కోడ్ నమోదు చేయండి.' : 'Enter the 6-digit code from your email.',
+    };
+  }
+  if (!validatePassword(newPassword)) {
+    return {
+      ok: false,
+      message: lang === 'te' ? 'కొత్త పాస్‌వర్డ్ కనీసం 6 అక్షరాలు ఉండాలి.' : 'New password must be at least 6 characters.',
+    };
+  }
+
+  const { data, error } = await client.auth.verifyOtp({
+    email: cleanEmail,
+    token: cleanToken,
+    type: 'recovery',
+  });
+  if (error || !data.session) {
+    return {
+      ok: false,
+      message: error?.message ?? (lang === 'te' ? 'కోడ్ తప్పు లేదా గడువు ముగిసింది.' : 'Invalid or expired reset code.'),
+    };
+  }
+
+  const { error: updErr } = await client.auth.updateUser({ password: newPassword });
+  await client.auth.signOut().catch(() => {});
+  if (updErr) {
+    return { ok: false, message: updErr.message };
+  }
+
+  return {
+    ok: true,
+    message:
+      lang === 'te'
+        ? 'పాస్‌వర్డ్ మార్చబడింది! ఇప్పుడు కొత్త పాస్‌వర్డ్‌తో లాగిన్ అవ్వండి.'
+        : 'Password updated! Close this and Sign In with your new password.',
+  };
 }
 
 export async function cloudSignIn(
@@ -223,6 +313,7 @@ export async function cloudSignIn(
       phone: String(prof.phone),
       username: String(prof.username),
       pincode: String(prof.pincode),
+      recoveryEmail: prof.recovery_email ? String(prof.recovery_email) : undefined,
       dpdpConsentAt: String(prof.dpdp_consent_at),
     },
   };
@@ -238,13 +329,23 @@ export async function fetchAllCloudState(cfg: CloudConfig): Promise<{
   const client = getSupabaseClient(cfg);
   if (!client) return null;
   try {
-    const [vRes, sRes, oRes, lRes, pRes] = await Promise.all([
+    const [vRes, sRes, oRes, lRes, pRes, contactRes] = await Promise.all([
       client.from('vendors').select('*'),
       client.from('subscriptions').select('*'),
       client.from('daily_overrides').select('*'),
       client.from('delivery_logs').select('*'),
       client.from('monthly_payments').select('*'),
+      Promise.resolve(client.rpc('get_my_vendor_contacts')).catch(() => ({ data: [] })),
     ]);
+
+    const vendorPhones = new Map<string, string>();
+    if (Array.isArray((contactRes as { data?: unknown })?.data)) {
+      for (const row of (contactRes as { data: Array<{ vendor_id?: string; phone?: string }> }).data) {
+        if (row.vendor_id && row.phone) {
+          vendorPhones.set(String(row.vendor_id), String(row.phone));
+        }
+      }
+    }
 
     const vendors: VendorProfile[] = (vRes.data ?? []).map((r) => ({
       id: String(r.id),
@@ -252,7 +353,7 @@ export async function fetchAllCloudState(cfg: CloudConfig): Promise<{
       dairyName: String(r.dairy_name),
       dairyNameTe: String(r.dairy_name_te ?? r.dairy_name),
       ownerName: '',
-      phone: '',
+      phone: vendorPhones.get(String(r.id)) ?? '',
       upiId: String(r.upi_id),
       fssaiNo: r.fssai_no ? String(r.fssai_no) : undefined,
       pincodes: Array.isArray(r.service_pincodes) ? r.service_pincodes.map(String) : [],
@@ -290,6 +391,7 @@ export async function fetchAllCloudState(cfg: CloudConfig): Promise<{
       type: r.override_type === 'extra' ? 'extra' : 'pause',
       extraLitres: Number(r.extra_litres ?? 0),
       createdAt: String(r.created_at),
+      synced: true,
     }));
 
     const logs: DeliveryLog[] = (lRes.data ?? []).map((r) => ({
@@ -312,6 +414,7 @@ export async function fetchAllCloudState(cfg: CloudConfig): Promise<{
       status: r.status as PaymentRecord['status'],
       referenceNote: r.reference_note ? String(r.reference_note) : undefined,
       updatedAt: String(r.updated_at),
+      synced: true,
     }));
 
     return { vendors, subscriptions, overrides, logs, payments };
@@ -470,6 +573,48 @@ export async function pushPaymentToCloud(cfg: CloudConfig, pay: PaymentRecord): 
     return !error;
   } catch {
     return false;
+  }
+}
+
+export async function cloudUpdateMyProfile(
+  cfg: CloudConfig,
+  input: {
+    name: string;
+    phone: string;
+    pincode: string;
+    recoveryEmail?: string;
+    lang: Language;
+  }
+): Promise<{ ok: boolean; message: string }> {
+  const client = getSupabaseClient(cfg);
+  if (!client) return { ok: false, message: 'Cloud not configured.' };
+  const cleanEmail = input.recoveryEmail?.trim().toLowerCase() || null;
+  try {
+    const { error } = await client.rpc('update_my_profile', {
+      p_full_name: input.name.trim(),
+      p_phone: input.phone.trim(),
+      p_pincode: input.pincode.trim(),
+      p_recovery_email: cleanEmail,
+    });
+    if (error) {
+      const msg = error.message ?? '';
+      if (error.code === 'PGRST202' || msg.includes('Could not find the function')) {
+        return {
+          ok: false,
+          message:
+            input.lang === 'te'
+              ? 'క్లౌడ్ ప్రొఫైల్ అప్‌డేట్ కోసం దయచేసి Supabase SQL Editor లో తాజా schema.sql ని ఒకసారి రన్ చేయండి.'
+              : 'Run the updated supabase/schema.sql once in Supabase SQL Editor to enable cloud profile updates.',
+        };
+      }
+      return { ok: false, message: msg || 'Failed to update profile.' };
+    }
+    return {
+      ok: true,
+      message: input.lang === 'te' ? 'మీ ప్రొఫైల్ వివరాలు సేవ్ అయ్యాయి.' : 'Your profile has been updated.',
+    };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : 'Network error' };
   }
 }
 

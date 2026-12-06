@@ -134,13 +134,27 @@ export const VoiceAssistantScreen: React.FC<VoiceAssistantScreenProps> = ({ onOp
     const p = reply.proposal;
     if (p.kind === 'pause_tomorrow') {
       const res = requestDailyOverride(p.subscriptionId, p.date, 'pause');
-      Alert.alert(t(lang, 'appName'), res.ok ? p.title : t(lang, 'cutoffPassed'));
+      Alert.alert(
+        t(lang, 'appName'),
+        !res.ok
+          ? t(lang, 'cutoffPassed')
+          : res.messageKey === 'cutoffPassed'
+            ? `${t(lang, 'cutoffPassed')} (${res.effectiveDate})`
+            : p.title
+      );
     } else if (p.kind === 'extra_tomorrow') {
       const res = requestDailyOverride(p.subscriptionId, p.date, 'extra', p.litres ?? 1);
-      Alert.alert(t(lang, 'appName'), res.ok ? p.title : t(lang, 'cutoffPassed'));
+      Alert.alert(
+        t(lang, 'appName'),
+        !res.ok
+          ? t(lang, 'cutoffPassed')
+          : res.messageKey === 'cutoffPassed'
+            ? `${t(lang, 'cutoffPassed')} (${res.effectiveDate})`
+            : p.title
+      );
     } else if (p.kind === 'mark_delivered') {
-      markDelivery(p.subscriptionId, p.date, 'delivered', p.litres ?? 1);
-      Alert.alert(t(lang, 'appName'), p.title);
+      const res = markDelivery(p.subscriptionId, p.date, 'delivered', p.litres ?? 1);
+      Alert.alert(t(lang, 'appName'), !res.ok && res.locked ? t(lang, 'editLocked') : p.title);
     }
     setReply((prev) => (prev ? { ...prev, proposal: undefined } : null));
   };

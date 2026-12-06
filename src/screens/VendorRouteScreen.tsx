@@ -26,6 +26,7 @@ import {
   computeMonthlyBill,
   computeMorningDemand,
   getPlannedLitresForDate,
+  resolveVendorDeliveryLitres,
   toDateStr,
 } from '../utils/rules';
 import {
@@ -57,6 +58,7 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
     getMyVendorProfile,
     saveVendorProfile,
     addCustomerToRoute,
+    deactivateSubscription,
     markDelivery,
     confirmVendorPayment,
     refreshCloudData,
@@ -147,7 +149,7 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
     setCustErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    addCustomerToRoute({
+    const res = addCustomerToRoute({
       customerName: custName,
       customerPhone: custPhone,
       milkType: custMilkType,
@@ -158,6 +160,10 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
       doorstepLat: custLat,
       doorstepLng: custLng,
     });
+    if (!res.ok) {
+      setCustErrors({ phone: res.error ?? 'Could not add customer.' });
+      return;
+    }
     setCustName('');
     setCustPhone('');
     setCustLitres('1');
@@ -260,7 +266,10 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
     .filter((s) => s.active && s.vendorId === myVendor.id)
     .sort((a, b) => a.routeOrder - b.routeOrder);
   const demand = computeMorningDemand(routeSubs, overrides, todayStr);
-  const pendingCount = logs.filter((l) => !l.synced).length;
+  const pendingCount =
+    logs.filter((l) => !l.synced).length +
+    overrides.filter((o) => o.synced === false).length +
+    payments.filter((p) => p.synced === false).length;
 
   const handleMark = (subId: string, status: 'delivered' | 'skipped', litres: number) => {
     const res = markDelivery(subId, todayStr, status, litres);
@@ -282,6 +291,25 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
         ? `నమస్కారం ${name}, ${monthPrefix} నెల పాల బిల్లు: మొత్తం ${bill.totalLitres} లీ. (${bill.deliveredDays} రోజులు) = ₹${bill.grossAmount}. UPI: ${myVendor.upiId}. - ${myVendor.dairyNameTe}`
         : `Hello ${name}, your ${monthPrefix} milk bill: ${bill.totalLitres}L (${bill.deliveredDays} days) = Rs ${bill.grossAmount}. UPI: ${myVendor.upiId}. - ${myVendor.dairyName}`;
     Linking.openURL(buildWhatsAppBillUrl(phone, msg)).catch(() => {});
+  };
+
+  const handleRemoveCustomer = (subId: string, name: string) => {
+    Alert.alert(
+      lang === 'te' ? 'రూట్ నుండి తొలగించాలా?' : 'Remove Customer from Route?',
+      lang === 'te'
+        ? `${name} ను ఉదయం రూట్ నుండి తీసివేస్తారు. పాత బిల్లులు మరియు డెలివరీ లెక్కలు సురక్షితంగా ఉంటాయి.`
+        : `Remove ${name} from your 5 AM route? Past bills and delivery history remain preserved.`,
+      [
+        { text: t(lang, 'cancelBtn'), style: 'cancel' },
+        {
+          text: t(lang, 'removeCustomerBtn'),
+          style: 'destructive',
+          onPress: () => {
+            deactivateSubscription(subId);
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -345,6 +373,7 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
             const plan = getPlannedLitresForDate(sub, overrides, todayStr);
             const todayLog = logs.find((l) => l.subscriptionId === sub.id && l.date === todayStr);
             const locked = todayLog ? !canEditDeliveryLog(todayLog.markedAt) : false;
+            const isPausedToday = plan.overrideType === 'pause' && plan.litres === 0;
             const custBill = computeMonthlyBill(sub, logs, payments, monthPrefix);
             const custPay = payments.find((p) => p.subscriptionId === sub.id && p.month === monthPrefix);
 
@@ -391,15 +420,23 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
 
                 <View style={styles.btnRow}>
                   <TouchableOpacity
-                    style={[styles.deliveredBtn, locked && { opacity: 0.5 }]}
-                    disabled={locked}
-                    onPress={() => handleMark(sub.id, 'delivered', plan.litres || sub.dailyLitres)}
+                    style={[styles.deliveredBtn, (locked || isPausedToday) && { opacity: 0.45 }]}
+                    disabled={locked || isPausedToday}
+                    onPress={() =>
+                      handleMark(
+                        sub.id,
+                        'delivered',
+                        resolveVendorDeliveryLitres(sub, overrides, todayStr, 'delivered', todayLog)
+                      )
+                    }
                   >
-                    <Text style={styles.deliveredText}>{t(lang, 'markDelivered')}</Text>
+                    <Text style={styles.deliveredText}>
+                      {isPausedToday ? (lang === 'te' ? 'ఆపారు (0L)' : 'Paused (0L)') : t(lang, 'markDelivered')}
+                    </Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    style={styles.amberBtn}
+                    style={[styles.amberBtn, locked && { opacity: 0.45 }]}
                     disabled={locked}
                     onPress={() => handleMark(sub.id, 'skipped', 0)}
                   >
@@ -407,9 +444,15 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    style={styles.amberBtn}
-                    disabled={locked}
-                    onPress={() => handleMark(sub.id, 'delivered', (plan.litres || sub.dailyLitres) + 0.5)}
+                    style={[styles.amberBtn, (locked || isPausedToday) && { opacity: 0.45 }]}
+                    disabled={locked || isPausedToday}
+                    onPress={() =>
+                      handleMark(
+                        sub.id,
+                        'delivered',
+                        resolveVendorDeliveryLitres(sub, overrides, todayStr, 'add_half_litre', todayLog)
+                      )
+                    }
                   >
                     <Text style={styles.amberBtnText}>+0.5L</Text>
                   </TouchableOpacity>
@@ -430,6 +473,13 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
                   >
                     <Ionicons name="logo-whatsapp" size={16} color={COLORS.white} />
                     <Text style={styles.waBtnText}>{t(lang, 'whatsappBill')}</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.removeBtn}
+                    onPress={() => handleRemoveCustomer(sub.id, sub.customerName)}
+                  >
+                    <Ionicons name="trash-outline" size={16} color={COLORS.red} />
                   </TouchableOpacity>
                 </View>
 
@@ -680,6 +730,14 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   waBtnText: { color: COLORS.white, fontSize: 13, fontWeight: '700' },
+  removeBtn: {
+    borderWidth: 1,
+    borderColor: COLORS.red,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   billMiniRow: {
     flexDirection: 'row',
     alignItems: 'center',

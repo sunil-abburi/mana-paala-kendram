@@ -21,13 +21,15 @@ import {
   EMPTY_SUBSCRIPTIONS,
   EMPTY_VENDORS,
 } from '../data/seedData';
-import { canEditDeliveryLog, canModifyForDate } from '../utils/rules';
+import { buildPauseRangeDates, canEditDeliveryLog, canModifyForDate } from '../utils/rules';
 import {
   cloudDeleteMyAccount,
   cloudSendPasswordReset,
   cloudSignIn,
   cloudSignOut,
   cloudSignUp,
+  cloudUpdateMyProfile,
+  cloudVerifyRecoveryAndSetPassword,
   deleteOverrideFromCloud,
   fetchAllCloudState,
   isCloudConfigured,
@@ -79,8 +81,19 @@ interface AppContextValue extends PersistedState {
     username?: string;
     newPassword?: string;
   }) => Promise<{ ok: boolean; message: string }>;
+  confirmPasswordResetOtp: (input: {
+    email: string;
+    code: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  updateMyProfile: (input: {
+    name: string;
+    phone: string;
+    pincode: string;
+    recoveryEmail?: string;
+  }) => Promise<{ ok: boolean; message: string }>;
   logout: () => void;
-  deleteAllMyData: () => Promise<void>;
+  deleteAllMyData: () => Promise<boolean>;
   toggleSimulateOffline: () => void;
   syncPendingRecords: () => Promise<void>;
   refreshCloudData: () => Promise<void>;
@@ -107,7 +120,7 @@ interface AppContextValue extends PersistedState {
     landmark: string;
     doorstepLat: number;
     doorstepLng: number;
-  }) => void;
+  }) => { ok: boolean; error?: string };
   getCustomerSubscription: () => Subscription | undefined;
   requestDailyOverride: (
     subscriptionId: string,
@@ -115,7 +128,13 @@ interface AppContextValue extends PersistedState {
     type: 'pause' | 'extra',
     extraLitres?: number
   ) => { ok: boolean; messageKey: string; effectiveDate?: string };
-  clearOverrideForDate: (subscriptionId: string, targetDateStr: string) => void;
+  requestMultiDayPause: (
+    subscriptionId: string,
+    startDateStr: string,
+    daysCount: number
+  ) => { ok: boolean; dates: string[]; skippedDates: string[] };
+  clearOverrideForDate: (subscriptionId: string, targetDateStr: string) => { ok: boolean; reason?: string };
+  deactivateSubscription: (subscriptionId: string) => { ok: boolean; error?: string };
   markDelivery: (
     subscriptionId: string,
     dateStr: string,
@@ -194,13 +213,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ),
         ...unsyncedLogs,
       ];
+      const unsyncedOverrides = prev.overrides.filter((o) => o.synced === false);
+      const mergedOverrides = [
+        ...remote.overrides.filter(
+          (ro) => !unsyncedOverrides.some((uo) => uo.subscriptionId === ro.subscriptionId && uo.date === ro.date)
+        ),
+        ...unsyncedOverrides,
+      ];
+      const unsyncedPayments = prev.payments.filter((p) => p.synced === false);
+      const mergedPayments = [
+        ...remote.payments.filter(
+          (rp) => !unsyncedPayments.some((up) => up.subscriptionId === rp.subscriptionId && up.month === rp.month)
+        ),
+        ...unsyncedPayments,
+      ];
       return {
         ...prev,
         vendors: remote.vendors,
         subscriptions: remote.subscriptions,
-        overrides: remote.overrides,
+        overrides: mergedOverrides,
         logs: mergedLogs,
-        payments: remote.payments,
+        payments: mergedPayments,
       };
     });
   };
@@ -370,7 +403,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               : 'Enter your Recovery Email to receive a reset link (or contact sunil.abburi.tech@gmail.com if phone-only).',
         };
       }
-      const res = await cloudSendPasswordReset(state.cloudConfig, cleanEmail);
+      const res = await cloudSendPasswordReset(state.cloudConfig, cleanEmail, state.lang);
       return { ok: res.ok, message: res.message };
     }
 
@@ -404,19 +437,115 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
+  const confirmPasswordResetOtp: AppContextValue['confirmPasswordResetOtp'] = async ({
+    email,
+    code,
+    newPassword,
+  }) => {
+    return cloudVerifyRecoveryAndSetPassword(state.cloudConfig, email, code, newPassword, state.lang);
+  };
+
+  const updateMyProfile: AppContextValue['updateMyProfile'] = async ({
+    name,
+    phone,
+    pincode,
+    recoveryEmail,
+  }) => {
+    const current = stateRef.current.session;
+    if (!current) {
+      return { ok: false, message: 'Not signed in.' };
+    }
+    const cleanName = name.trim();
+    const cleanPhone = phone.trim();
+    const cleanPin = pincode.trim();
+    const cleanEmail = recoveryEmail?.trim().toLowerCase() || undefined;
+
+    if (isCloudConfigured(state.cloudConfig)) {
+      const res = await cloudUpdateMyProfile(state.cloudConfig, {
+        name: cleanName,
+        phone: cleanPhone,
+        pincode: cleanPin,
+        recoveryEmail: cleanEmail,
+        lang: state.lang,
+      });
+      if (!res.ok) return res;
+    } else {
+      const duplicate = stateRef.current.accounts.some(
+        (a) => a.id !== current.id && a.phone === cleanPhone
+      );
+      if (duplicate) {
+        return {
+          ok: false,
+          message:
+            state.lang === 'te'
+              ? 'ఈ మొబైల్ నంబర్ మరొక ఖాతాలో ఇప్పటికే ఉంది.'
+              : 'This mobile number is already registered to another account.',
+        };
+      }
+    }
+
+    const prevPhone = current.phone;
+    updateState((prev) => ({
+      ...prev,
+      session: prev.session
+        ? {
+            ...prev.session,
+            name: cleanName,
+            phone: cleanPhone,
+            pincode: cleanPin,
+            recoveryEmail: cleanEmail,
+          }
+        : null,
+      accounts: prev.accounts.map((a) =>
+        a.id === current.id
+          ? {
+              ...a,
+              name: cleanName,
+              phone: cleanPhone,
+              pincode: cleanPin,
+              recoveryEmail: cleanEmail,
+            }
+          : a
+      ),
+      subscriptions: prev.subscriptions.map((s) =>
+        s.customerId === current.id || s.customerPhone === prevPhone
+          ? { ...s, customerName: cleanName, customerPhone: cleanPhone }
+          : s
+      ),
+      vendors: prev.vendors.map((v) =>
+        v.ownerUserId === current.id ? { ...v, ownerName: cleanName, phone: cleanPhone } : v
+      ),
+    }));
+
+    return {
+      ok: true,
+      message: state.lang === 'te' ? 'మీ ప్రొఫైల్ వివరాలు అప్‌డేట్ అయ్యాయి.' : 'Profile & linked records updated.',
+    };
+  };
+
   const logout = () => {
     cloudSignOut(state.cloudConfig).catch(() => {});
     updateState((prev) => ({ ...prev, session: null }));
   };
 
-  const deleteAllMyData = async () => {
+  const deleteAllMyData = async (): Promise<boolean> => {
     if (isCloudConfigured(state.cloudConfig)) {
-      await cloudDeleteMyAccount(state.cloudConfig);
+      const deleted = await cloudDeleteMyAccount(state.cloudConfig);
+      if (!deleted) {
+        Alert.alert(
+          stateRef.current.lang === 'te' ? 'ఖాతా తొలగింపు విఫలమైంది' : 'Delete Failed',
+          stateRef.current.lang === 'te'
+            ? 'ఇంటర్నెట్ కనెక్షన్ తనిఖీ చేసి మళ్ళీ ప్రయత్నించండి.'
+            : 'Could not delete your cloud account right now. Check your internet connection and try again.'
+        );
+        return false;
+      }
     }
     await cloudSignOut(state.cloudConfig);
     const fresh = getDefaultState();
     setState(fresh);
     await AsyncStorage.removeItem(STORAGE_KEY);
+    return true;
   };
 
   const toggleSimulateOffline = () => {
@@ -424,22 +553,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const syncPendingRecords = async () => {
-    const pending = stateRef.current.logs.filter((l) => !l.synced);
+    const pendingLogs = stateRef.current.logs.filter((l) => !l.synced);
+    const pendingOverrides = stateRef.current.overrides.filter((o) => o.synced === false);
+    const pendingPayments = stateRef.current.payments.filter((p) => p.synced === false);
     const cfg = stateRef.current.cloudConfig;
     if (isCloudConfigured(cfg)) {
-      const succeededKeys = new Set<string>();
-      for (const l of pending) {
+      const succeededLogKeys = new Set<string>();
+      for (const l of pendingLogs) {
         const ok = await pushDeliveryLogToCloud(cfg, l);
-        if (ok) {
-          succeededKeys.add(`${l.subscriptionId}|${l.date}`);
-        }
+        if (ok) succeededLogKeys.add(`${l.subscriptionId}|${l.date}`);
       }
-      const allSynced = succeededKeys.size === pending.length;
+      const succeededOverrideKeys = new Set<string>();
+      for (const o of pendingOverrides) {
+        const ok = await pushOverrideToCloud(cfg, o);
+        if (ok) succeededOverrideKeys.add(`${o.subscriptionId}|${o.date}`);
+      }
+      const succeededPayKeys = new Set<string>();
+      for (const p of pendingPayments) {
+        const ok = await pushPaymentToCloud(cfg, p);
+        if (ok) succeededPayKeys.add(`${p.subscriptionId}|${p.month}`);
+      }
+      const allSynced =
+        succeededLogKeys.size === pendingLogs.length &&
+        succeededOverrideKeys.size === pendingOverrides.length &&
+        succeededPayKeys.size === pendingPayments.length;
       updateState((prev) => ({
         ...prev,
         simulateOffline: allSynced ? false : prev.simulateOffline,
         logs: prev.logs.map((l) =>
-          !l.synced && succeededKeys.has(`${l.subscriptionId}|${l.date}`) ? { ...l, synced: true } : l
+          !l.synced && succeededLogKeys.has(`${l.subscriptionId}|${l.date}`) ? { ...l, synced: true } : l
+        ),
+        overrides: prev.overrides.map((o) =>
+          o.synced === false && succeededOverrideKeys.has(`${o.subscriptionId}|${o.date}`)
+            ? { ...o, synced: true }
+            : o
+        ),
+        payments: prev.payments.map((p) =>
+          p.synced === false && succeededPayKeys.has(`${p.subscriptionId}|${p.month}`)
+            ? { ...p, synced: true }
+            : p
         ),
       }));
       await refreshCloudDataWithConfig(cfg);
@@ -448,7 +600,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           stateRef.current.lang === 'te' ? 'సింక్ పూర్తికాలేదు' : 'Partial Sync',
           stateRef.current.lang === 'te'
             ? 'కొన్ని రికార్డులు క్లౌడ్‌కు పంపలేకపోయాము. ఇంటర్నెట్ చూసి మళ్ళీ ప్రయత్నించండి.'
-            : 'Some delivery logs could not reach the cloud. Check your internet and tap Sync Now again.'
+            : 'Some records could not reach the cloud. Check your internet and tap Sync Now again.'
         );
       }
       return;
@@ -457,6 +609,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...prev,
       simulateOffline: false,
       logs: prev.logs.map((l) => (l.synced ? l : { ...l, synced: true })),
+      overrides: prev.overrides.map((o) => ({ ...o, synced: true })),
+      payments: prev.payments.map((p) => ({ ...p, synced: true })),
     }));
   };
 
@@ -503,27 +657,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           verified: true,
         };
 
-    const updatedSubs = existing
-      ? state.subscriptions
-          .filter((s) => s.vendorId === existing.id)
-          .map((s) => ({
-            ...s,
-            ratePerLitre: s.milkType === 'buffalo' ? input.buffaloRate : input.cowRate,
-          }))
-      : [];
-
     updateState((prev) => ({
       ...prev,
       vendors: existing
         ? prev.vendors.map((v) => (v.id === existing.id ? nextVendor : v))
         : [...prev.vendors, nextVendor],
-      subscriptions: existing
-        ? prev.subscriptions.map((s) =>
-            s.vendorId === existing.id
-              ? { ...s, ratePerLitre: s.milkType === 'buffalo' ? input.buffaloRate : input.cowRate }
-              : s
-          )
-        : prev.subscriptions,
     }));
 
     if (isCloudConfigured(state.cloudConfig)) {
@@ -546,9 +684,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             pushSubscriptionToCloud(cfg, s).catch(() => {});
           });
         }
-        updatedSubs.forEach((s) => {
-          pushSubscriptionToCloud(cfg, s).catch(() => {});
-        });
       });
     }
   };
@@ -575,15 +710,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addCustomerToRoute: AppContextValue['addCustomerToRoute'] = (input) => {
     const myVendor = getMyVendorProfile();
-    if (!myVendor) return;
+    if (!myVendor) return { ok: false, error: 'Save your dairy setup first.' };
+    const cleanPhone = input.customerPhone.trim();
+    const duplicate = state.subscriptions.some(
+      (s) => s.vendorId === myVendor.id && s.active && s.customerPhone === cleanPhone
+    );
+    if (duplicate) {
+      return {
+        ok: false,
+        error:
+          state.lang === 'te'
+            ? 'ఈ మొబైల్ నంబర్‌తో కస్టమర్ ఇప్పటికే మీ రూట్‌లో ఉన్నారు.'
+            : 'A customer with this mobile number is already active on your route.',
+      };
+    }
     const rate = input.milkType === 'buffalo' ? myVendor.buffaloRate : myVendor.cowRate;
     const myCount = state.subscriptions.filter((s) => s.vendorId === myVendor.id).length;
 
     const created: Subscription = {
       id: `sub-${Date.now()}`,
-      customerId: `cust-${input.customerPhone.trim()}`,
+      customerId: `cust-${cleanPhone}`,
       customerName: input.customerName.trim(),
-      customerPhone: input.customerPhone.trim(),
+      customerPhone: cleanPhone,
       vendorId: myVendor.id,
       milkType: input.milkType,
       dailyLitres: input.dailyLitres,
@@ -614,6 +762,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       });
     }
+    return { ok: true };
   };
 
   const getCustomerSubscription = () => {
@@ -637,6 +786,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, messageKey: 'cutoffPassed' };
     }
     const applyDate = check.allowed ? targetDateStr : check.effectiveDate;
+    const cloudMode = isCloudConfigured(state.cloudConfig);
     const nextOverride: DailyOverride = {
       id: `ovr-${subscriptionId}-${applyDate}`,
       subscriptionId,
@@ -644,6 +794,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       type,
       extraLitres: type === 'extra' ? extraLitres : 0,
       createdAt: new Date().toISOString(),
+      synced: !state.simulateOffline && !cloudMode,
     };
 
     updateState((prev) => {
@@ -653,8 +804,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ...prev, overrides: [...filtered, nextOverride] };
     });
 
-    if (isCloudConfigured(state.cloudConfig)) {
-      pushOverrideToCloud(state.cloudConfig, nextOverride).catch(() => {});
+    if (!state.simulateOffline && cloudMode) {
+      const cfg = state.cloudConfig;
+      pushOverrideToCloud(cfg, nextOverride)
+        .then((ok) => {
+          if (!ok) return;
+          updateState((prev) => ({
+            ...prev,
+            overrides: prev.overrides.map((o) =>
+              o.subscriptionId === subscriptionId && o.date === applyDate ? { ...o, synced: true } : o
+            ),
+          }));
+        })
+        .catch(() => {});
     }
 
     sendLocalAlert(
@@ -674,7 +836,78 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, messageKey: 'ok', effectiveDate: applyDate };
   };
 
-  const clearOverrideForDate = (subscriptionId: string, targetDateStr: string) => {
+  const requestMultiDayPause: AppContextValue['requestMultiDayPause'] = (
+    subscriptionId,
+    startDateStr,
+    daysCount
+  ) => {
+    const sub = state.subscriptions.find((s) => s.id === subscriptionId);
+    const vendor = state.vendors.find((v) => v.id === sub?.vendorId);
+    const { validDates, skippedDates } = buildPauseRangeDates(
+      startDateStr,
+      daysCount,
+      new Date(),
+      vendor?.cutoffHour ?? 21
+    );
+    if (validDates.length === 0) {
+      return { ok: false, dates: [], skippedDates };
+    }
+
+    const cloudMode = isCloudConfigured(state.cloudConfig);
+    const createdAt = new Date().toISOString();
+    const newOverrides: DailyOverride[] = validDates.map((dStr) => ({
+      id: `ovr-${subscriptionId}-${dStr}`,
+      subscriptionId,
+      date: dStr,
+      type: 'pause',
+      extraLitres: 0,
+      createdAt,
+      synced: !state.simulateOffline && !cloudMode,
+    }));
+
+    const dateSet = new Set(validDates);
+    updateState((prev) => ({
+      ...prev,
+      overrides: [
+        ...prev.overrides.filter((o) => !(o.subscriptionId === subscriptionId && dateSet.has(o.date))),
+        ...newOverrides,
+      ],
+    }));
+
+    if (!state.simulateOffline && cloudMode) {
+      const cfg = state.cloudConfig;
+      newOverrides.forEach((ovr) => {
+        pushOverrideToCloud(cfg, ovr)
+          .then((ok) => {
+            if (!ok) return;
+            updateState((prev) => ({
+              ...prev,
+              overrides: prev.overrides.map((o) =>
+                o.subscriptionId === subscriptionId && o.date === ovr.date ? { ...o, synced: true } : o
+              ),
+            }));
+          })
+          .catch(() => {});
+      });
+    }
+
+    sendLocalAlert(
+      state.lang === 'te' ? 'మన పాల కేంద్రం' : 'Mana Paala Kendram',
+      state.lang === 'te'
+        ? `${validDates[0]} నుండి ${validDates[validDates.length - 1]} వరకు (${validDates.length} రోజులు) పాలు ఆపబడింది.`
+        : `Milk paused for ${validDates.length} days (${validDates[0]} to ${validDates[validDates.length - 1]}).`
+    ).catch(() => {});
+
+    return { ok: true, dates: validDates, skippedDates };
+  };
+
+  const clearOverrideForDate: AppContextValue['clearOverrideForDate'] = (subscriptionId, targetDateStr) => {
+    const sub = state.subscriptions.find((s) => s.id === subscriptionId);
+    const vendor = state.vendors.find((v) => v.id === sub?.vendorId);
+    const check = canModifyForDate(targetDateStr, new Date(), vendor?.cutoffHour ?? 21);
+    if (!check.allowed) {
+      return { ok: false, reason: check.reason };
+    }
     updateState((prev) => ({
       ...prev,
       overrides: prev.overrides.filter(
@@ -684,6 +917,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (isCloudConfigured(state.cloudConfig)) {
       deleteOverrideFromCloud(state.cloudConfig, subscriptionId, targetDateStr).catch(() => {});
     }
+    return { ok: true };
+  };
+
+  const deactivateSubscription: AppContextValue['deactivateSubscription'] = (subscriptionId) => {
+    const myVendor = getMyVendorProfile();
+    const target = state.subscriptions.find((s) => s.id === subscriptionId);
+    if (!myVendor || !target || target.vendorId !== myVendor.id) {
+      return { ok: false, error: 'Subscription not found on your route.' };
+    }
+    const updated: Subscription = { ...target, active: false };
+    updateState((prev) => ({
+      ...prev,
+      subscriptions: prev.subscriptions.map((s) => (s.id === subscriptionId ? updated : s)),
+    }));
+    if (isCloudConfigured(state.cloudConfig)) {
+      pushSubscriptionToCloud(state.cloudConfig, updated).catch(() => {});
+    }
+    return { ok: true };
   };
 
   const markDelivery: AppContextValue['markDelivery'] = (subscriptionId, dateStr, status, litres) => {
@@ -694,6 +945,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, locked: true };
     }
 
+    const cloudMode = isCloudConfigured(state.cloudConfig);
     const nextLog: DeliveryLog = {
       id: existing?.id ?? `log-${subscriptionId}-${dateStr}`,
       subscriptionId,
@@ -702,7 +954,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status,
       markedAt: existing?.markedAt ?? nowIso,
       editedAt: existing ? nowIso : undefined,
-      synced: !state.simulateOffline,
+      synced: !state.simulateOffline && !cloudMode,
     };
 
     updateState((prev) => {
@@ -710,8 +962,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ...prev, logs: [...others, nextLog] };
     });
 
-    if (!state.simulateOffline && isCloudConfigured(state.cloudConfig)) {
-      pushDeliveryLogToCloud(state.cloudConfig, nextLog).catch(() => {});
+    if (!state.simulateOffline && cloudMode) {
+      const cfg = state.cloudConfig;
+      pushDeliveryLogToCloud(cfg, nextLog)
+        .then((ok) => {
+          if (!ok) return;
+          updateState((prev) => ({
+            ...prev,
+            logs: prev.logs.map((l) =>
+              l.subscriptionId === subscriptionId && l.date === dateStr ? { ...l, synced: true } : l
+            ),
+          }));
+        })
+        .catch(() => {});
     }
     const subForAlert = state.subscriptions.find((s) => s.id === subscriptionId);
     sendLocalAlert(
@@ -768,16 +1031,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const rate = milkType === 'buffalo' ? vendor.buffaloRate : vendor.cowRate;
     const cid = state.session.id;
     const myPhone = state.session.phone;
-    const existing = state.subscriptions.find(
-      (s) => (s.customerId === cid || s.customerPhone === myPhone) && s.active
+    const sameVendorExisting = state.subscriptions.find(
+      (s) => (s.customerId === cid || s.customerPhone === myPhone) && s.active && s.vendorId === vendorId
+    );
+    const otherVendorActive = state.subscriptions.filter(
+      (s) => (s.customerId === cid || s.customerPhone === myPhone) && s.active && s.vendorId !== vendorId
     );
     const vendorSubCount = state.subscriptions.filter((s) => s.vendorId === vendorId).length;
 
-    const nextSub: Subscription = existing
+    const nextSub: Subscription = sameVendorExisting
       ? {
-          ...existing,
+          ...sameVendorExisting,
           customerId: cid,
-          vendorId,
           milkType,
           dailyLitres,
           ratePerLitre: rate,
@@ -805,15 +1070,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           active: true,
         };
 
+    const deactivatedIds = new Set(otherVendorActive.map((s) => s.id));
+    const deactivatedSubs = otherVendorActive.map((s) => ({ ...s, active: false }));
+
     updateState((prev) => ({
       ...prev,
-      subscriptions: existing
-        ? prev.subscriptions.map((s) => (s.id === existing.id ? nextSub : s))
-        : [...prev.subscriptions, nextSub],
+      subscriptions: [
+        ...prev.subscriptions
+          .map((s) => (deactivatedIds.has(s.id) ? { ...s, active: false } : s))
+          .map((s) => (sameVendorExisting && s.id === sameVendorExisting.id ? nextSub : s)),
+        ...(sameVendorExisting ? [] : [nextSub]),
+      ],
     }));
 
     if (isCloudConfigured(state.cloudConfig)) {
       const cfg = state.cloudConfig;
+      deactivatedSubs.forEach((oldSub) => {
+        pushSubscriptionToCloud(cfg, oldSub).catch(() => {});
+      });
       pushSubscriptionToCloud(cfg, nextSub).then(({ id: cloudId, error }) => {
         if (error) {
           Alert.alert('Cloud Save Error', error);
@@ -838,6 +1112,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     amount,
     refNote
   ) => {
+    const existingPay = stateRef.current.payments.find(
+      (p) => p.subscriptionId === subscriptionId && p.month === monthPrefix
+    );
+    if (existingPay?.status === 'paid' || amount <= 0) return;
+
+    const cloudMode = isCloudConfigured(state.cloudConfig);
     const nextPay: PaymentRecord = {
       id: `pay-${subscriptionId}-${monthPrefix}`,
       subscriptionId,
@@ -847,6 +1127,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'confirming',
       referenceNote: refNote,
       updatedAt: new Date().toISOString(),
+      synced: !state.simulateOffline && !cloudMode,
     };
     updateState((prev) => {
       const others = prev.payments.filter(
@@ -854,8 +1135,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return { ...prev, payments: [...others, nextPay] };
     });
-    if (isCloudConfigured(state.cloudConfig)) {
-      pushPaymentToCloud(state.cloudConfig, nextPay).catch(() => {});
+    if (!state.simulateOffline && cloudMode) {
+      const cfg = state.cloudConfig;
+      pushPaymentToCloud(cfg, nextPay)
+        .then((ok) => {
+          if (!ok) return;
+          updateState((prev) => ({
+            ...prev,
+            payments: prev.payments.map((p) =>
+              p.subscriptionId === subscriptionId && p.month === monthPrefix ? { ...p, synced: true } : p
+            ),
+          }));
+        })
+        .catch(() => {});
     }
   };
 
@@ -865,6 +1157,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     amount,
     mode
   ) => {
+    const cloudMode = isCloudConfigured(state.cloudConfig);
     const nextPay: PaymentRecord = {
       id: `pay-${subscriptionId}-${monthPrefix}`,
       subscriptionId,
@@ -873,6 +1166,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       mode,
       status: 'paid',
       updatedAt: new Date().toISOString(),
+      synced: !state.simulateOffline && !cloudMode,
     };
     updateState((prev) => {
       const others = prev.payments.filter(
@@ -880,8 +1174,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       return { ...prev, payments: [...others, nextPay] };
     });
-    if (isCloudConfigured(state.cloudConfig)) {
-      pushPaymentToCloud(state.cloudConfig, nextPay).catch(() => {});
+    if (!state.simulateOffline && cloudMode) {
+      const cfg = state.cloudConfig;
+      pushPaymentToCloud(cfg, nextPay)
+        .then((ok) => {
+          if (!ok) return;
+          updateState((prev) => ({
+            ...prev,
+            payments: prev.payments.map((p) =>
+              p.subscriptionId === subscriptionId && p.month === monthPrefix ? { ...p, synced: true } : p
+            ),
+          }));
+        })
+        .catch(() => {});
     }
   };
 
@@ -898,6 +1203,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         registerAccount,
         signInAccount,
         requestPasswordReset,
+        confirmPasswordResetOtp,
+        updateMyProfile,
         logout,
         deleteAllMyData,
         toggleSimulateOffline,
@@ -908,7 +1215,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addCustomerToRoute,
         getCustomerSubscription,
         requestDailyOverride,
+        requestMultiDayPause,
         clearOverrideForDate,
+        deactivateSubscription,
         markDelivery,
         updateDoorstepLocation,
         subscribeToVendor,

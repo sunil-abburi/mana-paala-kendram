@@ -16,12 +16,14 @@ import { t } from '../i18n/translations';
 import { COLORS, RADII } from '../theme';
 import {
   parseAndValidatePincodes,
+  validateIndianPhone,
   validateMilkRate,
+  validateOptionalEmail,
   validateOptionalFssai,
+  validatePincode,
   validateRequiredText,
   validateUpiId,
 } from '../utils/validation';
-import { isCloudConfigured, testSupabaseConnection } from '../services/supabaseClient';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -35,12 +37,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
     session,
     getMyVendorProfile,
     saveVendorProfile,
-    cloudConfig,
+    updateMyProfile,
     logout,
     deleteAllMyData,
   } = useApp();
 
   const myVendor = getMyVendorProfile();
+  const [profName, setProfName] = useState('');
+  const [profPhone, setProfPhone] = useState('');
+  const [profPin, setProfPin] = useState('');
+  const [profEmail, setProfEmail] = useState('');
+  const [profErrors, setProfErrors] = useState<Record<string, string>>({});
+  const [savingProfile, setSavingProfile] = useState(false);
+
   const [dairyName, setDairyName] = useState('');
   const [dairyNameTe, setDairyNameTe] = useState('');
   const [pincodesRaw, setPincodesRaw] = useState('');
@@ -52,10 +61,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
   const [morningWindow, setMorningWindow] = useState('');
   const [vendorErrors, setVendorErrors] = useState<Record<string, string>>({});
 
-  const [sbStatus, setSbStatus] = useState('');
-  const cloudReady = isCloudConfigured(cloudConfig);
-
   useEffect(() => {
+    if (visible && session) {
+      setProfName(session.name);
+      setProfPhone(session.phone);
+      setProfPin(session.pincode);
+      setProfEmail(session.recoveryEmail ?? '');
+      setProfErrors({});
+    }
     if (visible && myVendor) {
       setDairyName(myVendor.dairyName);
       setDairyNameTe(myVendor.dairyNameTe);
@@ -68,10 +81,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
       setMorningWindow(myVendor.morningWindow);
       setVendorErrors({});
     }
-    if (visible) {
-      setSbStatus('');
+  }, [visible, session, myVendor]);
+
+  const handleSaveProfile = async () => {
+    const errs: Record<string, string> = {};
+    if (!validateRequiredText(profName, 2)) errs.name = t(lang, 'errName');
+    if (!validateIndianPhone(profPhone)) errs.phone = t(lang, 'errPhone');
+    if (!validatePincode(profPin)) errs.pincode = t(lang, 'errPin');
+    if (!validateOptionalEmail(profEmail)) errs.recoveryEmail = t(lang, 'errEmail');
+
+    setProfErrors(errs);
+    if (Object.keys(errs).length > 0) return;
+
+    setSavingProfile(true);
+    try {
+      const res = await updateMyProfile({
+        name: profName,
+        phone: profPhone,
+        pincode: profPin,
+        recoveryEmail: profEmail,
+      });
+      Alert.alert(t(lang, 'appName'), res.message);
+    } finally {
+      setSavingProfile(false);
     }
-  }, [visible, myVendor]);
+  };
 
   const handleSaveVendorSettings = () => {
     const errs: Record<string, string> = {};
@@ -116,8 +150,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
           text: t(lang, 'confirmBtn'),
           style: 'destructive',
           onPress: async () => {
-            await deleteAllMyData();
-            onClose();
+            const ok = await deleteAllMyData();
+            if (ok) onClose();
           },
         },
       ]
@@ -155,6 +189,58 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
                   <Text style={[styles.langText, lang === 'en' && { color: COLORS.white }]}>English</Text>
                 </TouchableOpacity>
               </View>
+            </View>
+          ) : null}
+
+          {session ? (
+            <View style={styles.card}>
+              <Text style={styles.cardTitle}>{t(lang, 'profileTitle')}</Text>
+              <Text style={styles.cardMeta}>
+                @{session.username} • {session.role.toUpperCase()}
+              </Text>
+
+              <Text style={styles.label}>{t(lang, 'fullNameLabel')}</Text>
+              <TextInput style={styles.input} value={profName} onChangeText={setProfName} placeholder="Full Name" />
+              {profErrors.name ? <Text style={styles.err}>{profErrors.name}</Text> : null}
+
+              <Text style={styles.label}>{t(lang, 'phoneLabel')}</Text>
+              <TextInput
+                style={styles.input}
+                value={profPhone}
+                onChangeText={setProfPhone}
+                keyboardType="phone-pad"
+                maxLength={10}
+                placeholder="10-digit mobile"
+              />
+              {profErrors.phone ? <Text style={styles.err}>{profErrors.phone}</Text> : null}
+
+              <Text style={styles.label}>{t(lang, 'pincodeLabel')}</Text>
+              <TextInput
+                style={styles.input}
+                value={profPin}
+                onChangeText={setProfPin}
+                keyboardType="number-pad"
+                maxLength={6}
+                placeholder="6-digit PIN"
+              />
+              {profErrors.pincode ? <Text style={styles.err}>{profErrors.pincode}</Text> : null}
+
+              <Text style={styles.label}>{t(lang, 'recoveryEmailLabel')}</Text>
+              <TextInput
+                style={styles.input}
+                value={profEmail}
+                onChangeText={setProfEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                placeholder="optional@email.com"
+              />
+              {profErrors.recoveryEmail ? <Text style={styles.err}>{profErrors.recoveryEmail}</Text> : null}
+
+              <TouchableOpacity style={styles.primaryBtn} onPress={handleSaveProfile} disabled={savingProfile}>
+                <Text style={styles.primaryBtnText}>
+                  {savingProfile ? '...' : t(lang, 'saveProfileBtn')}
+                </Text>
+              </TouchableOpacity>
             </View>
           ) : null}
 
@@ -233,42 +319,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
             </View>
           ) : null}
 
-          {__DEV__ ? (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>
-                {lang === 'te' ? 'క్లౌడ్ సింక్ స్థితి' : 'Cloud Sync Status'}
-              </Text>
-              <Text style={styles.noteText}>
-                {cloudReady
-                  ? lang === 'te'
-                    ? 'మీ యాప్ సురక్షిత క్లౌడ్ డేటాబేస్‌కు కనెక్ట్ చేయబడింది.'
-                    : 'Connected via app build config (.env). Users never need to enter any URL or key.'
-                  : lang === 'te'
-                    ? 'ప్రస్తుతం లోకల్ ఆఫ్‌లైన్ మోడ్‌లో ఉంది (.env లో Supabase కీలు జోడించబడలేదు).'
-                    : 'Running in Local Device Mode (add Supabase URL & Anon Key in .env on your PC to enable multi-phone sync).'}
-              </Text>
-              {cloudReady ? (
-                <TouchableOpacity
-                  style={styles.outlineBtn}
-                  onPress={async () => {
-                    setSbStatus('Testing connection...');
-                    const res = await testSupabaseConnection(cloudConfig);
-                    setSbStatus(res.message);
-                  }}
-                >
-                  <Text style={styles.outlineBtnText}>
-                    {lang === 'te' ? 'క్లౌడ్ కనెక్షన్ పరీక్షించు' : 'Test Cloud Connection'}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-              {sbStatus ? (
-                <Text style={[styles.noteText, { color: COLORS.greenDark, fontWeight: '700', marginTop: 6 }]}>
-                  {sbStatus}
-                </Text>
-              ) : null}
-            </View>
-          ) : null}
-
           <View style={[styles.card, { backgroundColor: COLORS.greenLight }]}>
             <Text style={styles.cardTitle}>{t(lang, 'legalTitle')}</Text>
             <Text style={styles.legalText}>
@@ -279,19 +329,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose }
               • © 2026 Mana Paala Kendram. All Rights Reserved.
             </Text>
 
-            <TouchableOpacity
-              style={styles.switchBtn}
-              onPress={() => {
-                logout();
-                onClose();
-              }}
-            >
-              <Text style={styles.switchBtnText}>{t(lang, 'switchRole')}</Text>
-            </TouchableOpacity>
+            {session ? (
+              <>
+                <TouchableOpacity
+                  style={styles.switchBtn}
+                  onPress={() => {
+                    logout();
+                    onClose();
+                  }}
+                >
+                  <Text style={styles.switchBtnText}>{t(lang, 'switchRole')}</Text>
+                </TouchableOpacity>
 
-            <TouchableOpacity style={styles.deleteBtn} onPress={handleDeleteAll}>
-              <Text style={styles.deleteBtnText}>{t(lang, 'deleteAccount')}</Text>
-            </TouchableOpacity>
+                <TouchableOpacity style={styles.deleteBtn} onPress={handleDeleteAll}>
+                  <Text style={styles.deleteBtnText}>{t(lang, 'deleteAccount')}</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
           </View>
         </ScrollView>
       </SafeAreaView>

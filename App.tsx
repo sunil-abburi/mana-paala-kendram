@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import * as Updates from 'expo-updates';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { AppProvider, useApp } from './src/context/AppContext';
@@ -23,6 +24,33 @@ const MainShell: React.FC = () => {
 
   useEffect(() => {
     initNotifications();
+    if (!__DEV__ && Platform.OS !== 'web' && Updates.isEnabled) {
+      (async () => {
+        try {
+          const check = await Updates.checkForUpdateAsync();
+          if (!check.isAvailable) return;
+          const fetched = await Updates.fetchUpdateAsync();
+          if (!fetched.isNew) return;
+          Alert.alert(
+            lang === 'te' ? 'కొత్త అప్‌డేట్ అందుబాటులో ఉంది' : 'Update Available',
+            lang === 'te'
+              ? 'తాజా వెర్షన్ డౌన్‌లోడ్ అయింది. ఇప్పుడే అప్‌డేట్ చేయడానికి రీస్టార్ట్ చేయండి.'
+              : 'A newer version of Mana Paala Kendram is ready. Restart now to apply it.',
+            [
+              { text: lang === 'te' ? 'తర్వాత' : 'Later', style: 'cancel' },
+              {
+                text: lang === 'te' ? 'ఇప్పుడే రీస్టార్ట్' : 'Restart Now',
+                onPress: () => {
+                  Updates.reloadAsync().catch(() => {});
+                },
+              },
+            ]
+          );
+        } catch {
+          // Offline launches or temporary update server errors must never disrupt usage
+        }
+      })();
+    }
   }, []);
 
   if (loading) {
@@ -34,12 +62,7 @@ const MainShell: React.FC = () => {
   }
 
   if (!session) {
-    return (
-      <>
-        <WelcomeScreen onOpenSettings={() => setSettingsOpen(true)} />
-        <SettingsModal visible={settingsOpen} onClose={() => setSettingsOpen(false)} />
-      </>
-    );
+    return <WelcomeScreen />;
   }
 
   const isVendor = session.role === 'vendor';

@@ -14,6 +14,7 @@ import {
   computeMonthlyBill,
   computeMorningDemand,
   isDiscoveryUnlockedForPincode,
+  parseSafeVoiceLitres,
   toDateStr,
 } from './rules';
 
@@ -113,31 +114,59 @@ export function parseVoiceCommand(ctx: VoiceContext): VoiceAssistantReply {
     }
 
     if (ql.includes('deliver') || ql.includes('mark') || q.includes('వేసా') || q.includes('డెలివరీ')) {
-      const targetSub = ctx.vendorSubs.find((s) => ql.includes(s.customerName.toLowerCase().split(' ')[0])) ?? ctx.vendorSubs[0];
+      const targetSub = ctx.vendorSubs.find((s) => {
+        const full = s.customerName.trim().toLowerCase();
+        const first = full.split(/\s+/)[0];
+        return (full.length >= 2 && ql.includes(full)) || (first.length >= 2 && ql.includes(first));
+      });
       if (!targetSub) {
         return {
-          spokenText: ctx.lang === 'te' ? 'కస్టమర్ కనబడలేదు.' : 'No matching customer found.',
-          cardTitle: 'Route Match',
-          cardBody: 'No matching customer found in your route.',
+          spokenText:
+            ctx.lang === 'te'
+              ? 'మీ రూట్‌లో ఆ పేరుతో కస్టమర్ కనబడలేదు. దయచేసి కస్టమర్ పేరును స్పష్టంగా చెప్పండి.'
+              : 'No matching customer name found on your route. Please include the customer name.',
+          cardTitle: ctx.lang === 'te' ? 'కస్టమర్ కనబడలేదు' : 'Route Match',
+          cardBody:
+            ctx.lang === 'te'
+              ? 'తప్పు డెలివరీని నివారించడానికి స్పష్టమైన కస్టమర్ పేరు అవసరం.'
+              : 'Please specify a customer name from your route to avoid marking the wrong household.',
         };
       }
-      const litMatch = q.match(/(\d+(?:\.\d+)?)\s*(?:l|లీ)/i);
-      const litres = litMatch ? Number(litMatch[1]) : targetSub.dailyLitres;
+      const litMatch = q.match(/(-?\d+(?:\.\d+)?)\s*(?:l|లీ)/i);
+      const parsedLitres = parseSafeVoiceLitres(
+        litMatch ? Number(litMatch[1]) : undefined,
+        targetSub.dailyLitres
+      );
+      if (parsedLitres === null) {
+        const badLitMsg =
+          ctx.lang === 'te'
+            ? 'లీటర్లు 0.25L నుండి 50L మధ్య ఉండాలి.'
+            : 'Quantity must be between 0.25L and 50L.';
+        return {
+          spokenText: badLitMsg,
+          cardTitle: ctx.lang === 'te' ? 'సరైన పరిమాణం ఇవ్వండి' : 'Invalid Quantity',
+          cardBody: badLitMsg,
+          blockedReason: badLitMsg,
+        };
+      }
       return {
         spokenText:
           ctx.lang === 'te'
-            ? `${targetSub.customerName} కు ${litres} లీటర్ డెలివరీ మార్క్ చేయాలా?`
-            : `Confirm marking ${litres}L delivered to ${targetSub.customerName}?`,
+            ? `${targetSub.customerName} కు ${parsedLitres} లీటర్ డెలివరీ మార్క్ చేయాలా?`
+            : `Confirm marking ${parsedLitres}L delivered to ${targetSub.customerName}?`,
         cardTitle: ctx.lang === 'te' ? 'డెలివరీ నిర్ధారణ' : 'Confirm Delivery Mark',
-        cardBody: `${targetSub.customerName} • ${litres}L (${targetSub.street})`,
+        cardBody: `${targetSub.customerName} • ${parsedLitres}L (${targetSub.street})`,
         proposal: {
           id: `prop-${Date.now()}`,
           kind: 'mark_delivered',
-          title: ctx.lang === 'te' ? `${targetSub.customerName} కు ${litres} లీ. వేసాను` : `Mark ${litres}L Delivered to ${targetSub.customerName}`,
+          title:
+            ctx.lang === 'te'
+              ? `${targetSub.customerName} కు ${parsedLitres} లీ. వేసాను`
+              : `Mark ${parsedLitres}L Delivered to ${targetSub.customerName}`,
           subtitle: targetSub.street,
           subscriptionId: targetSub.id,
           date: todayStr,
-          litres,
+          litres: parsedLitres,
         },
       };
     }
@@ -219,8 +248,21 @@ export function parseVoiceCommand(ctx: VoiceContext): VoiceAssistantReply {
     }
     const vendor = ctx.vendors.find((v) => v.id === ctx.customerSub?.vendorId);
     const gate = canModifyForDate(tomorrowStr, now, vendor?.cutoffHour ?? 21);
-    const litMatch = q.match(/(\d+(?:\.\d+)?)\s*(?:l|లీ)/i);
-    const extraLitres = litMatch ? Number(litMatch[1]) : 1;
+    const litMatch = q.match(/(-?\d+(?:\.\d+)?)\s*(?:l|లీ)/i);
+    const extraLitres = parseSafeVoiceLitres(litMatch ? Number(litMatch[1]) : undefined, 1);
+
+    if (extraLitres === null) {
+      const badLitMsg =
+        ctx.lang === 'te'
+          ? 'అదనపు పాలు 0.25L నుండి 50L మధ్య ఉండాలి.'
+          : 'Extra quantity must be between 0.25L and 50L.';
+      return {
+        spokenText: badLitMsg,
+        cardTitle: ctx.lang === 'te' ? 'సరైన పరిమాణం ఇవ్వండి' : 'Invalid Quantity',
+        cardBody: badLitMsg,
+        blockedReason: badLitMsg,
+      };
+    }
 
     if (!gate.allowed) {
       const blockedMsg =

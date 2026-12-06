@@ -153,3 +153,152 @@ export function buildWhatsAppBillUrl(phone10Digits: string, message: string): st
 export function buildMapsDirectionsUrl(lat: number, lng: number, label: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${lat},${lng}&query_place_id=${encodeURIComponent(label)}`;
 }
+
+/**
+ * Resolve exact litres for a vendor route action without falling back on 0L paused days.
+ */
+export function resolveVendorDeliveryLitres(
+  sub: Subscription,
+  overrides: DailyOverride[],
+  dateStr: string,
+  action: 'delivered' | 'skipped' | 'add_half_litre',
+  existingLog?: DeliveryLog
+): number {
+  if (action === 'skipped') return 0;
+  const plan = getPlannedLitresForDate(sub, overrides, dateStr);
+  if (action === 'delivered') {
+    return plan.litres;
+  }
+  const base = existingLog?.status === 'delivered' ? existingLog.deliveredLitres : plan.litres;
+  return Number(Math.min(50, base + 0.5).toFixed(2));
+}
+
+/**
+ * Clamp/validate parsed litres from voice input to [0.25, 50].
+ */
+export function parseSafeVoiceLitres(rawLitres: number | undefined, fallback: number): number | null {
+  const val = rawLitres === undefined ? fallback : rawLitres;
+  if (!Number.isFinite(val) || val < 0.25 || val > 50) return null;
+  return Number(val.toFixed(2));
+}
+
+export interface CalendarDayDetails {
+  dateStr: string;
+  badge: 'delivered' | 'extra' | 'paused' | 'none';
+  status: 'delivered' | 'extra' | 'paused' | 'skipped' | 'planned' | 'none';
+  litres: number;
+  amount: number;
+  editedAt?: string;
+  overrideType?: 'pause' | 'extra';
+  extraLitres?: number;
+}
+
+/**
+ * Compute per-day milk quantity, status, and ₹ amount spent for the Customer Calendar.
+ */
+export function getCalendarDayDetails(
+  sub: Subscription,
+  logs: DeliveryLog[],
+  overrides: DailyOverride[],
+  dateStr: string,
+  todayStr: string
+): CalendarDayDetails {
+  const log = logs.find((l) => l.subscriptionId === sub.id && l.date === dateStr);
+  const ovr = overrides.find((o) => o.subscriptionId === sub.id && o.date === dateStr);
+
+  if (log) {
+    if (log.status === 'skipped') {
+      return {
+        dateStr,
+        badge: 'paused',
+        status: 'skipped',
+        litres: 0,
+        amount: 0,
+        editedAt: log.editedAt,
+        overrideType: ovr?.type,
+      };
+    }
+    const isExtra = log.deliveredLitres > sub.dailyLitres || ovr?.type === 'extra';
+    return {
+      dateStr,
+      badge: isExtra ? 'extra' : 'delivered',
+      status: isExtra ? 'extra' : 'delivered',
+      litres: log.deliveredLitres,
+      amount: Math.round(log.deliveredLitres * sub.ratePerLitre),
+      editedAt: log.editedAt,
+      overrideType: ovr?.type,
+    };
+  }
+
+  if (ovr?.type === 'pause') {
+    return {
+      dateStr,
+      badge: 'paused',
+      status: 'paused',
+      litres: 0,
+      amount: 0,
+      overrideType: 'pause',
+    };
+  }
+
+  if (ovr?.type === 'extra') {
+    const planned = Number((sub.dailyLitres + ovr.extraLitres).toFixed(2));
+    return {
+      dateStr,
+      badge: 'extra',
+      status: 'extra',
+      litres: planned,
+      amount: Math.round(planned * sub.ratePerLitre),
+      overrideType: 'extra',
+      extraLitres: ovr.extraLitres,
+    };
+  }
+
+  if (dateStr > todayStr) {
+    return {
+      dateStr,
+      badge: 'none',
+      status: 'planned',
+      litres: sub.dailyLitres,
+      amount: Math.round(sub.dailyLitres * sub.ratePerLitre),
+    };
+  }
+
+  return {
+    dateStr,
+    badge: 'none',
+    status: 'none',
+    litres: 0,
+    amount: 0,
+  };
+}
+
+/**
+ * Build valid future dates for a multi-day pause (e.g. 7-day vacation pause) obeying 9 PM cut-off.
+ */
+export function buildPauseRangeDates(
+  startDateStr: string,
+  daysCount: number,
+  now: Date = new Date(),
+  cutoffHour: number = 21
+): { validDates: string[]; skippedDates: string[] } {
+  const safeDays = Math.max(1, Math.min(30, Math.floor(daysCount)));
+  const parts = startDateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return { validDates: [], skippedDates: [] };
+  }
+  const base = new Date(parts[0], parts[1] - 1, parts[2], 12, 0, 0);
+  const validDates: string[] = [];
+  const skippedDates: string[] = [];
+
+  for (let i = 0; i < safeDays; i++) {
+    const dStr = toDateStr(addDays(base, i));
+    const check = canModifyForDate(dStr, now, cutoffHour);
+    if (check.allowed) {
+      validDates.push(dStr);
+    } else {
+      skippedDates.push(dStr);
+    }
+  }
+  return { validDates, skippedDates };
+}

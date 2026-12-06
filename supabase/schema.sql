@@ -217,7 +217,7 @@ create policy "Vendor reads route overrides" on public.daily_overrides
     )
   );
 
--- Delivery Logs (Vendors mark/edit; Customers read)
+-- Delivery Logs (Vendors mark/edit within 24h; Customers read; NO client deletes)
 drop policy if exists "Customer reads own deliveries" on public.delivery_logs;
 create policy "Customer reads own deliveries" on public.delivery_logs
   for select using (
@@ -225,8 +225,9 @@ create policy "Customer reads own deliveries" on public.delivery_logs
   );
 
 drop policy if exists "Vendor manages route deliveries" on public.delivery_logs;
-create policy "Vendor manages route deliveries" on public.delivery_logs
-  for all using (
+drop policy if exists "Vendor inserts route deliveries" on public.delivery_logs;
+create policy "Vendor inserts route deliveries" on public.delivery_logs
+  for insert with check (
     exists (
       select 1 from public.subscriptions s
       join public.vendors v on v.id = s.vendor_id
@@ -234,7 +235,23 @@ create policy "Vendor manages route deliveries" on public.delivery_logs
     )
   );
 
--- Monthly Payments (Customer marks confirming; Vendor confirms paid)
+drop policy if exists "Vendor updates route deliveries" on public.delivery_logs;
+create policy "Vendor updates route deliveries" on public.delivery_logs
+  for update using (
+    exists (
+      select 1 from public.subscriptions s
+      join public.vendors v on v.id = s.vendor_id
+      where s.id = subscription_id and v.owner_user_id = auth.uid()
+    )
+  ) with check (
+    exists (
+      select 1 from public.subscriptions s
+      join public.vendors v on v.id = s.vendor_id
+      where s.id = subscription_id and v.owner_user_id = auth.uid()
+    )
+  );
+
+-- Monthly Payments (Customer marks confirming while unpaid; Vendor confirms paid; NO client deletes)
 drop policy if exists "Customer reads and initiates payment" on public.monthly_payments;
 create policy "Customer reads and initiates payment" on public.monthly_payments
   for select using (
@@ -244,22 +261,50 @@ create policy "Customer reads and initiates payment" on public.monthly_payments
 drop policy if exists "Customer inserts payment claim" on public.monthly_payments;
 create policy "Customer inserts payment claim" on public.monthly_payments
   for insert with check (
-    status = 'confirming' and
+    status = 'confirming' and amount > 0 and
     exists (select 1 from public.subscriptions s where s.id = subscription_id and s.customer_id = auth.uid())
   );
 
 drop policy if exists "Customer updates payment claim" on public.monthly_payments;
 create policy "Customer updates payment claim" on public.monthly_payments
   for update using (
+    status <> 'paid' and
     exists (select 1 from public.subscriptions s where s.id = subscription_id and s.customer_id = auth.uid())
   ) with check (
-    status = 'confirming' and
+    status = 'confirming' and amount > 0 and
     exists (select 1 from public.subscriptions s where s.id = subscription_id and s.customer_id = auth.uid())
   );
 
 drop policy if exists "Vendor manages route payments" on public.monthly_payments;
-create policy "Vendor manages route payments" on public.monthly_payments
-  for all using (
+drop policy if exists "Vendor reads route payments" on public.monthly_payments;
+create policy "Vendor reads route payments" on public.monthly_payments
+  for select using (
+    exists (
+      select 1 from public.subscriptions s
+      join public.vendors v on v.id = s.vendor_id
+      where s.id = subscription_id and v.owner_user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Vendor inserts route payments" on public.monthly_payments;
+create policy "Vendor inserts route payments" on public.monthly_payments
+  for insert with check (
+    exists (
+      select 1 from public.subscriptions s
+      join public.vendors v on v.id = s.vendor_id
+      where s.id = subscription_id and v.owner_user_id = auth.uid()
+    )
+  );
+
+drop policy if exists "Vendor updates route payments" on public.monthly_payments;
+create policy "Vendor updates route payments" on public.monthly_payments
+  for update using (
+    exists (
+      select 1 from public.subscriptions s
+      join public.vendors v on v.id = s.vendor_id
+      where s.id = subscription_id and v.owner_user_id = auth.uid()
+    )
+  ) with check (
     exists (
       select 1 from public.subscriptions s
       join public.vendors v on v.id = s.vendor_id
@@ -317,6 +362,81 @@ $$;
 
 grant execute on function public.delete_my_account() to authenticated;
 
+-- Update own profile + auth login email + linked customer subscriptions atomically
+create or replace function public.update_my_profile(
+  p_full_name text,
+  p_phone text,
+  p_pincode text,
+  p_recovery_email text default null
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_name text := trim(coalesce(p_full_name, ''));
+  v_phone text := trim(coalesce(p_phone, ''));
+  v_pincode text := trim(coalesce(p_pincode, ''));
+  v_email text := nullif(lower(trim(coalesce(p_recovery_email, ''))), '');
+  v_next_auth_email text;
+begin
+  if v_uid is null then
+    raise exception 'Not authenticated';
+  end if;
+  if length(v_name) < 2 then
+    raise exception 'Full name must be at least 2 characters.';
+  end if;
+  if v_phone !~ '^[6-9][0-9]{9}$' then
+    raise exception 'Enter a valid 10-digit Indian mobile number.';
+  end if;
+  if v_pincode !~ '^[1-9][0-9]{5}$' then
+    raise exception 'Enter a valid 6-digit Indian PIN code.';
+  end if;
+  if v_email is not null and v_email !~ '^[^\s@]+@[^\s@]+\.[^\s@]{2,}$' then
+    raise exception 'Enter a valid Recovery Email address.';
+  end if;
+
+  if exists (select 1 from public.profiles where phone = v_phone and id <> v_uid) then
+    raise exception 'This mobile number is already registered to another account.';
+  end if;
+
+  v_next_auth_email := coalesce(v_email, v_phone || '@users.manapaalakendram.in');
+
+  if exists (select 1 from auth.users where lower(email) = v_next_auth_email and id <> v_uid) then
+    raise exception 'This recovery email is already registered to another account.';
+  end if;
+
+  update public.profiles
+  set full_name = v_name,
+      phone = v_phone,
+      pincode = v_pincode,
+      recovery_email = v_email
+  where id = v_uid;
+
+  update auth.users
+  set email = v_next_auth_email,
+      raw_user_meta_data = coalesce(raw_user_meta_data, '{}'::jsonb) || jsonb_build_object('email', v_next_auth_email),
+      updated_at = now()
+  where id = v_uid;
+
+  update auth.identities
+  set identity_data = coalesce(identity_data, '{}'::jsonb) || jsonb_build_object('email', v_next_auth_email),
+      updated_at = now()
+  where user_id = v_uid and provider = 'email';
+
+  update public.subscriptions
+  set customer_name = v_name,
+      customer_phone = v_phone
+  where customer_id = v_uid;
+
+  return true;
+end;
+$$;
+
+grant execute on function public.update_my_profile(text, text, text, text) to authenticated;
+
 -- Auto-link any manual household added by a vendor when that customer later signs up with same phone
 create or replace function public.claim_manual_subscriptions()
 returns trigger
@@ -338,4 +458,126 @@ create trigger trg_claim_subscriptions
   for each row execute function public.claim_manual_subscriptions();
 
 -- Refresh PostgREST schema cache immediately
+-- Server-side ledger & security guardrails (rates, vendor immutability, 24h delivery lock, 9 PM cut-off)
+create or replace function public.enforce_subscription_integrity()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_buffalo numeric(8,2);
+  v_cow numeric(8,2);
+  v_owner uuid;
+begin
+  select buffalo_rate, cow_rate, owner_user_id
+  into v_buffalo, v_cow, v_owner
+  from public.vendors
+  where id = new.vendor_id;
+
+  if not found then
+    raise exception 'Vendor not found.';
+  end if;
+
+  if tg_op = 'INSERT' then
+    new.rate_per_litre := case when new.milk_type = 'cow' then v_cow else v_buffalo end;
+    return new;
+  end if;
+
+  if new.vendor_id <> old.vendor_id then
+    raise exception 'Cannot transfer an existing subscription to another vendor.';
+  end if;
+
+  -- Customers cannot forge their own rate_per_litre; recompute from vendor catalog if milk_type changes
+  if auth.uid() is not null and auth.uid() <> v_owner then
+    if new.milk_type <> old.milk_type then
+      new.rate_per_litre := case when new.milk_type = 'cow' then v_cow else v_buffalo end;
+    else
+      new.rate_per_litre := old.rate_per_litre;
+    end if;
+  end if;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_enforce_subscription_integrity on public.subscriptions;
+create trigger trg_enforce_subscription_integrity
+  before insert or update on public.subscriptions
+  for each row execute function public.enforce_subscription_integrity();
+
+create or replace function public.enforce_delivery_24h_lock()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if now() - old.marked_at > interval '24 hours' then
+    raise exception 'Delivery log is locked after 24 hours.';
+  end if;
+  new.marked_at := old.marked_at;
+  new.edited_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_enforce_delivery_24h_lock on public.delivery_logs;
+create trigger trg_enforce_delivery_24h_lock
+  before update on public.delivery_logs
+  for each row execute function public.enforce_delivery_24h_lock();
+
+create or replace function public.enforce_override_cutoff()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_ist_now timestamp := timezone('Asia/Kolkata', now());
+  v_ist_today date := (timezone('Asia/Kolkata', now()))::date;
+  v_cutoff int := 21;
+  v_check_date date;
+begin
+  v_check_date := case when tg_op = 'DELETE' then old.target_date else new.target_date end;
+
+  select coalesce(v.cutoff_hour, 21)
+  into v_cutoff
+  from public.subscriptions s
+  join public.vendors v on v.id = s.vendor_id
+  where s.id = case when tg_op = 'DELETE' then old.subscription_id else new.subscription_id end;
+
+  if v_check_date <= v_ist_today then
+    raise exception 'Cannot modify deliveries for today or past dates.';
+  end if;
+
+  if v_check_date = v_ist_today + 1 and extract(hour from v_ist_now) >= v_cutoff then
+    raise exception 'Cut-off time has passed for tomorrow.';
+  end if;
+
+  return case when tg_op = 'DELETE' then old else new end;
+end;
+$$;
+
+drop trigger if exists trg_enforce_override_cutoff on public.daily_overrides;
+create trigger trg_enforce_override_cutoff
+  before insert or update or delete on public.daily_overrides
+  for each row execute function public.enforce_override_cutoff();
+
+-- Safe phone lookup ONLY for vendors the caller is actively subscribed to (for WhatsApp bill)
+create or replace function public.get_my_vendor_contacts()
+returns table (vendor_id uuid, phone text)
+language sql
+security definer
+set search_path = public
+as $$
+  select distinct v.id as vendor_id, p.phone
+  from public.subscriptions s
+  join public.vendors v on v.id = s.vendor_id
+  join public.profiles p on p.id = v.owner_user_id
+  where s.customer_id = auth.uid() and s.active = true;
+$$;
+
+grant execute on function public.get_my_vendor_contacts() to authenticated;
+
 notify pgrst, 'reload schema';
