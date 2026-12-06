@@ -488,12 +488,36 @@ begin
     raise exception 'Cannot transfer an existing subscription to another vendor.';
   end if;
 
-  -- Customers cannot forge their own rate_per_litre; recompute from vendor catalog if milk_type changes
+  -- Customers cannot forge their own rate_per_litre or cancel with unpaid/confirming dues
   if auth.uid() is not null and auth.uid() <> v_owner then
     if new.milk_type <> old.milk_type then
       new.rate_per_litre := case when new.milk_type = 'cow' then v_cow else v_buffalo end;
     else
       new.rate_per_litre := old.rate_per_litre;
+    end if;
+
+    if old.active = true and new.active = false then
+      if exists (
+        select 1 from public.monthly_payments mp
+        where mp.subscription_id = old.id and mp.status = 'confirming'
+      ) then
+        raise exception 'Wait for your vendor to confirm your pending payment before cancelling.';
+      end if;
+
+      if (
+        coalesce((
+          select round(sum(dl.delivered_litres) * old.rate_per_litre)
+          from public.delivery_logs dl
+          where dl.subscription_id = old.id and dl.status = 'delivered'
+        ), 0) -
+        coalesce((
+          select sum(mp.amount)
+          from public.monthly_payments mp
+          where mp.subscription_id = old.id and mp.status = 'paid'
+        ), 0)
+      ) > 0 then
+        raise exception 'Clear all unpaid milk dues before cancelling your subscription.';
+      end if;
     end if;
   end if;
 

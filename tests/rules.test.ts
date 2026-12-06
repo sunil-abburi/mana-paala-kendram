@@ -11,6 +11,8 @@ import {
   canModifyForDate,
   computeMonthlyBill,
   computeMorningDemand,
+  computeSubscriptionDuesSummary,
+  evaluateSubscriptionCancellation,
   getCalendarDayDetails,
   getPlannedLitresForDate,
   isDiscoveryUnlockedForPincode,
@@ -411,6 +413,7 @@ test('9. Security & schema guardrails contract check', () => {
   assert.ok(schema.includes('delete_my_account'), 'Missing DPDP delete_my_account RPC');
   assert.ok(schema.includes('get_my_vendor_contacts'), 'Missing subscriber-only vendor contact RPC');
   assert.ok(schema.includes("status <> 'paid'"), 'Missing paid-bill lock in monthly_payments RLS');
+  assert.ok(schema.includes('Clear all unpaid milk dues'), 'Missing server-side unpaid dues cancellation lock');
 
   // Ensure dead fake support email and service_role secret are never present in src/
   const srcFiles: string[] = [];
@@ -484,4 +487,79 @@ test('10. Calendar day details (litres & Rs spent) and 1-week / multi-day pause 
   assert.deepEqual(after9pmRange.skippedDates, ['2026-12-07']);
   assert.equal(after9pmRange.validDates.length, 6);
   assert.equal(after9pmRange.validDates[0], '2026-12-08');
+});
+
+test('11. Subscription cancellation & vendor-switch policies (all-months dues, confirming, unsynced, settled)', () => {
+  const sub = TEST_SUBS[0]; // Rs 70/L
+  const novLog: DeliveryLog = {
+    id: 'l-nov',
+    subscriptionId: sub.id,
+    date: '2026-11-28',
+    deliveredLitres: 2, // Rs 140
+    status: 'delivered',
+    markedAt: '',
+    synced: true,
+  };
+  const decLog: DeliveryLog = {
+    id: 'l-dec',
+    subscriptionId: sub.id,
+    date: '2026-12-05',
+    deliveredLitres: 1, // Rs 70
+    status: 'delivered',
+    markedAt: '',
+    synced: true,
+  };
+  const decPaid: PaymentRecord = {
+    id: 'p-dec',
+    subscriptionId: sub.id,
+    month: '2026-12',
+    amount: 70,
+    mode: 'upi',
+    status: 'paid',
+    updatedAt: '',
+    synced: true,
+  };
+
+  // 1. Unpaid prior month (Nov) blocks cancellation even when Dec is paid
+  const priorDueCheck = evaluateSubscriptionCancellation(sub, [novLog, decLog], [decPaid]);
+  assert.equal(priorDueCheck.allowed, false);
+  assert.equal(priorDueCheck.reason, 'unpaid_dues');
+  assert.equal(priorDueCheck.dues.totalBalanceDue, 140);
+  assert.equal(priorDueCheck.dues.unpaidMonths[0].month, '2026-11');
+
+  // 2. Pending vendor confirmation blocks cancellation
+  const novConfirming: PaymentRecord = {
+    id: 'p-nov',
+    subscriptionId: sub.id,
+    month: '2026-11',
+    amount: 140,
+    mode: 'upi',
+    status: 'confirming',
+    updatedAt: '',
+    synced: true,
+  };
+  const confirmingCheck = evaluateSubscriptionCancellation(sub, [novLog, decLog], [novConfirming, decPaid]);
+  assert.equal(confirmingCheck.allowed, false);
+  assert.equal(confirmingCheck.reason, 'payment_confirming');
+
+  // 3. Unsynced offline record blocks cancellation
+  const novPaid: PaymentRecord = { ...novConfirming, status: 'paid', synced: true };
+  const unsyncedLog: DeliveryLog = { ...decLog, id: 'l-dec-2', date: '2026-12-06', deliveredLitres: 0, status: 'skipped', synced: false };
+  const unsyncedCheck = evaluateSubscriptionCancellation(sub, [novLog, decLog, unsyncedLog], [novPaid, decPaid]);
+  assert.equal(unsyncedCheck.allowed, false);
+  assert.equal(unsyncedCheck.reason, 'unsynced_records');
+
+  // 4. Mid-month additional delivery after partial payment blocks cancellation
+  const extraDecLog: DeliveryLog = { ...decLog, id: 'l-dec-3', date: '2026-12-06', deliveredLitres: 1.5, synced: true }; // +Rs 105
+  const partialCheck = evaluateSubscriptionCancellation(sub, [novLog, decLog, extraDecLog], [novPaid, decPaid]);
+  assert.equal(partialCheck.allowed, false);
+  assert.equal(partialCheck.reason, 'unpaid_dues');
+  assert.equal(partialCheck.dues.totalBalanceDue, 105);
+
+  // 5. All months fully paid & synced -> cancellation allowed
+  const decFullPaid: PaymentRecord = { ...decPaid, amount: 175 };
+  const okCheck = evaluateSubscriptionCancellation(sub, [novLog, decLog, extraDecLog], [novPaid, decFullPaid]);
+  assert.equal(okCheck.allowed, true);
+  assert.equal(okCheck.reason, 'ok');
+  assert.equal(okCheck.dues.totalBalanceDue, 0);
 });

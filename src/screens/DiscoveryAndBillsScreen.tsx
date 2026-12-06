@@ -23,6 +23,8 @@ import {
   buildUpiDeepLink,
   buildWhatsAppBillUrl,
   computeMonthlyBill,
+  computeSubscriptionDuesSummary,
+  evaluateSubscriptionCancellation,
   isDiscoveryUnlockedForPincode,
   isValidIndianPincode,
   PILOT_PINCODES,
@@ -45,6 +47,7 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
     payments,
     getCustomerSubscription,
     subscribeToVendor,
+    cancelMySubscription,
     recordCustomerUpiPaid,
     confirmVendorPayment,
     refreshCloudData,
@@ -88,6 +91,10 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
   const activeVendor = vendors.find((v) => v.id === sub?.vendorId);
   const monthPrefix = toDateStr(new Date()).slice(0, 7);
   const bill = sub ? computeMonthlyBill(sub, logs, payments, monthPrefix) : null;
+  const duesSummary = sub ? computeSubscriptionDuesSummary(sub, logs, payments) : null;
+  const priorUnpaidMonths = duesSummary
+    ? duesSummary.unpaidMonths.filter((m) => m.month !== monthPrefix)
+    : [];
   const monthPayment = sub
     ? payments.find((p) => p.subscriptionId === sub.id && p.month === monthPrefix)
     : undefined;
@@ -111,7 +118,7 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
     setBuyErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
-    subscribeToVendor({
+    const res = subscribeToVendor({
       vendorId: subscribingVendor.id,
       milkType: buyMilkType,
       dailyLitres: litCheck.value,
@@ -120,8 +127,55 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
       doorstepLat: buyLat,
       doorstepLng: buyLng,
     });
+    if (!res.ok) {
+      Alert.alert(t(lang, 'appName'), res.error ?? 'Could not switch vendor.');
+      return;
+    }
     setSubscribingVendor(null);
     Alert.alert(t(lang, 'appName'), t(lang, 'subscribedBadge'));
+  };
+
+  const handleCancelSubscription = () => {
+    if (!sub || !activeVendor) return;
+    const eligibility = evaluateSubscriptionCancellation(sub, logs, payments);
+    if (!eligibility.allowed) {
+      const breakdown = eligibility.dues.unpaidMonths
+        .filter((m) => m.balanceDue > 0)
+        .map((m) => `${m.month}: ₹${m.balanceDue}`)
+        .join(', ');
+      const blockMsg =
+        eligibility.reason === 'unsynced_records'
+          ? lang === 'te'
+            ? 'ముందుగా ఇంటర్నెట్ ఆన్ చేసి పెండింగ్ సింక్ పూర్తి చేయండి.'
+            : 'Please sync pending offline records first before cancelling.'
+          : eligibility.reason === 'payment_confirming'
+            ? lang === 'te'
+              ? 'మీ చెల్లింపు వ్యాపారి నిర్ధారణ కోసం పెండింగ్‌లో ఉంది. వ్యాపారి నిర్ధారించిన తర్వాత రద్దు చేయండి.'
+              : 'Your payment claim is waiting for vendor confirmation. Once confirmed, you can cancel.'
+            : lang === 'te'
+              ? `సబ్‌స్క్రిప్షన్ రద్దు చేయడానికి ముందు బాకీ ₹${eligibility.dues.totalBalanceDue} (${breakdown}) చెల్లించి వ్యాపారి ద్వారా నిర్ధారించండి.`
+              : `You have ₹${eligibility.dues.totalBalanceDue} unpaid dues (${breakdown}). Clear dues and get vendor confirmation before cancelling.`;
+      Alert.alert(t(lang, 'cancelSubTitle'), blockMsg);
+      return;
+    }
+
+    Alert.alert(
+      t(lang, 'cancelSubTitle'),
+      lang === 'te'
+        ? `${activeVendor.dairyNameTe} తో మీ సబ్‌స్క్రిప్షన్ రద్దు చేయాలా?\n\n• భవిష్యత్ ఉదయం డెలివరీలు ఆగిపోతాయి\n• రాబోయే పాజ్/అదనపు బుకింగ్‌లు క్లియర్ అవుతాయి\n• పాత బిల్లులు సురక్షితంగా ఉంటాయి`
+        : `Cancel your subscription with ${activeVendor.dairyName}?\n\n• Stops all future morning deliveries\n• Clears upcoming pause/extra bookings\n• Past delivery & billing history stays archived`,
+      [
+        { text: t(lang, 'cancelBtn'), style: 'cancel' },
+        {
+          text: t(lang, 'cancelSubBtn'),
+          style: 'destructive',
+          onPress: async () => {
+            const res = await cancelMySubscription(sub.id);
+            Alert.alert(t(lang, 'appName'), res.message);
+          },
+        },
+      ]
+    );
   };
 
   const handlePayUpi = () => {
@@ -301,12 +355,38 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
               {bill.totalLitres}L ({bill.deliveredDays} days) • UPI: {activeVendor.upiId}
             </Text>
             <Text style={styles.statusLabel}>
-              {monthPayment?.status === 'paid'
+              {bill.balanceDue <= 0 && bill.grossAmount > 0
                 ? t(lang, 'statusPaid')
                 : monthPayment?.status === 'confirming'
                   ? t(lang, 'statusConfirming')
                   : `${t(lang, 'statusPending')}: ₹${bill.balanceDue}`}
             </Text>
+
+            {priorUnpaidMonths.length > 0 ? (
+              <View style={styles.priorDueBox}>
+                <Text style={styles.priorDueTitle}>
+                  {lang === 'te' ? 'పాత నెలల బాకీలు (రద్దు చేయడానికి ముందు చెల్లించండి):' : 'Prior Month Dues (Clear before cancelling):'}
+                </Text>
+                {priorUnpaidMonths.map((pm) => (
+                  <View key={pm.month} style={styles.priorDueRow}>
+                    <Text style={styles.priorDueText}>
+                      {pm.month}: ₹{pm.balanceDue}{' '}
+                      {pm.paymentStatus === 'confirming'
+                        ? `(${t(lang, 'statusConfirming')})`
+                        : `(${t(lang, 'statusPending')})`}
+                    </Text>
+                    {pm.paymentStatus !== 'confirming' && pm.balanceDue > 0 ? (
+                      <TouchableOpacity
+                        style={styles.priorPayChip}
+                        onPress={() => recordCustomerUpiPaid(sub.id, pm.month, pm.balanceDue)}
+                      >
+                        <Text style={styles.priorPayChipText}>{t(lang, 'markPaidBtn')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ))}
+              </View>
+            ) : null}
 
             <TouchableOpacity style={styles.upiBtn} onPress={handlePayUpi}>
               <Ionicons name="flash" size={18} color={COLORS.white} />
@@ -314,11 +394,11 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
             </TouchableOpacity>
 
             <View style={styles.billActions}>
-              {monthPayment?.status !== 'paid' && bill.grossAmount > 0 ? (
+              {bill.balanceDue > 0 ? (
                 <TouchableOpacity
                   style={[styles.confirmPayBtn, monthPayment?.status === 'confirming' && { opacity: 0.65 }]}
                   disabled={monthPayment?.status === 'confirming'}
-                  onPress={() => recordCustomerUpiPaid(sub.id, monthPrefix, bill.balanceDue || bill.grossAmount)}
+                  onPress={() => recordCustomerUpiPaid(sub.id, monthPrefix, bill.balanceDue)}
                 >
                   <Text style={styles.confirmPayText}>
                     {monthPayment?.status === 'confirming' ? t(lang, 'statusConfirming') : t(lang, 'markPaidBtn')}
@@ -326,12 +406,10 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
                 </TouchableOpacity>
               ) : null}
 
-              {session?.role === 'vendor' && monthPayment?.status !== 'paid' && bill.grossAmount > 0 ? (
+              {session?.role === 'vendor' && bill.balanceDue > 0 ? (
                 <TouchableOpacity
                   style={styles.vendorConfirmBtn}
-                  onPress={() =>
-                    confirmVendorPayment(sub.id, monthPrefix, bill.balanceDue || bill.grossAmount, 'upi')
-                  }
+                  onPress={() => confirmVendorPayment(sub.id, monthPrefix, bill.balanceDue, 'upi')}
                 >
                   <Text style={styles.confirmPayText}>{t(lang, 'confirmReceivedBtn')}</Text>
                 </TouchableOpacity>
@@ -342,6 +420,16 @@ export const DiscoveryAndBillsScreen: React.FC<DiscoveryAndBillsScreenProps> = (
               <Ionicons name="logo-whatsapp" size={18} color={COLORS.white} />
               <Text style={styles.upiBtnText}>{t(lang, 'whatsappBill')}</Text>
             </TouchableOpacity>
+
+            {session?.role === 'customer' ? (
+              <TouchableOpacity style={styles.cancelSubBtn} onPress={handleCancelSubscription}>
+                <Ionicons name="close-circle-outline" size={16} color={COLORS.red} />
+                <Text style={styles.cancelSubText}>
+                  {t(lang, 'cancelSubBtn')}
+                  {duesSummary && duesSummary.totalBalanceDue > 0 ? ` (Due ₹${duesSummary.totalBalanceDue})` : ''}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         ) : null}
       </ScrollView>
@@ -606,4 +694,38 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   confirmSubText: { color: COLORS.white, fontSize: 15, fontWeight: '800' },
+  priorDueBox: {
+    width: '100%',
+    marginTop: 10,
+    backgroundColor: COLORS.amberLight,
+    borderRadius: RADII.sm,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: COLORS.amber,
+    gap: 6,
+  },
+  priorDueTitle: { fontSize: 12, fontWeight: '800', color: COLORS.amberDark },
+  priorDueRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  priorDueText: { flex: 1, fontSize: 12.5, fontWeight: '700', color: COLORS.slate },
+  priorPayChip: {
+    backgroundColor: COLORS.amber,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADII.pill,
+  },
+  priorPayChipText: { color: COLORS.white, fontSize: 11.5, fontWeight: '800' },
+  cancelSubBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    marginTop: 10,
+    paddingVertical: 10,
+    borderRadius: RADII.pill,
+    borderWidth: 1,
+    borderColor: COLORS.red,
+    backgroundColor: COLORS.white,
+  },
+  cancelSubText: { color: COLORS.red, fontSize: 13.5, fontWeight: '800' },
 });

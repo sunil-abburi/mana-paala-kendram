@@ -302,3 +302,110 @@ export function buildPauseRangeDates(
   }
   return { validDates, skippedDates };
 }
+
+export interface UnpaidMonthSummary {
+  month: string;
+  grossAmount: number;
+  paidAmount: number;
+  balanceDue: number;
+  paymentStatus: PaymentRecord['status'];
+}
+
+export interface SubscriptionDuesSummary {
+  totalGross: number;
+  totalPaid: number;
+  totalBalanceDue: number;
+  hasConfirmingPayment: boolean;
+  unpaidMonths: UnpaidMonthSummary[];
+}
+
+/**
+ * Compute all-time dues across every month for a subscription (prevents walking away from prior-month bills).
+ */
+export function computeSubscriptionDuesSummary(
+  sub: Subscription,
+  logs: DeliveryLog[],
+  payments: PaymentRecord[]
+): SubscriptionDuesSummary {
+  const monthSet = new Set<string>();
+  for (const l of logs) {
+    if (l.subscriptionId === sub.id && l.status === 'delivered') {
+      monthSet.add(l.date.slice(0, 7));
+    }
+  }
+  for (const p of payments) {
+    if (p.subscriptionId === sub.id) {
+      monthSet.add(p.month);
+    }
+  }
+
+  const months = Array.from(monthSet).sort();
+  let totalGross = 0;
+  let totalPaid = 0;
+  let totalBalanceDue = 0;
+  let hasConfirmingPayment = false;
+  const unpaidMonths: UnpaidMonthSummary[] = [];
+
+  for (const month of months) {
+    const b = computeMonthlyBill(sub, logs, payments, month);
+    const pay = payments.find((p) => p.subscriptionId === sub.id && p.month === month);
+    const paymentStatus: PaymentRecord['status'] = pay?.status ?? 'pending';
+    if (paymentStatus === 'confirming') {
+      hasConfirmingPayment = true;
+    }
+    totalGross += b.grossAmount;
+    totalPaid += b.paidAmount;
+    totalBalanceDue += b.balanceDue;
+    if (b.balanceDue > 0 || paymentStatus === 'confirming') {
+      unpaidMonths.push({
+        month,
+        grossAmount: b.grossAmount,
+        paidAmount: b.paidAmount,
+        balanceDue: b.balanceDue,
+        paymentStatus,
+      });
+    }
+  }
+
+  return {
+    totalGross,
+    totalPaid,
+    totalBalanceDue,
+    hasConfirmingPayment,
+    unpaidMonths,
+  };
+}
+
+export interface CancellationEligibility {
+  allowed: boolean;
+  reason: 'ok' | 'unpaid_dues' | 'payment_confirming' | 'unsynced_records';
+  dues: SubscriptionDuesSummary;
+}
+
+/**
+ * Policy check before a customer cancels a subscription or switches to a different vendor:
+ * 1. Zero unpaid dues across all months (balanceDue === 0).
+ * 2. No payment stuck in 'confirming' awaiting vendor confirmation.
+ * 3. No unsynced local delivery logs / payments pending cloud sync.
+ */
+export function evaluateSubscriptionCancellation(
+  sub: Subscription,
+  logs: DeliveryLog[],
+  payments: PaymentRecord[]
+): CancellationEligibility {
+  const dues = computeSubscriptionDuesSummary(sub, logs, payments);
+  const hasUnsynced =
+    logs.some((l) => l.subscriptionId === sub.id && !l.synced) ||
+    payments.some((p) => p.subscriptionId === sub.id && p.synced === false);
+
+  if (hasUnsynced) {
+    return { allowed: false, reason: 'unsynced_records', dues };
+  }
+  if (dues.hasConfirmingPayment) {
+    return { allowed: false, reason: 'payment_confirming', dues };
+  }
+  if (dues.totalBalanceDue > 0) {
+    return { allowed: false, reason: 'unpaid_dues', dues };
+  }
+  return { allowed: true, reason: 'ok', dues };
+}

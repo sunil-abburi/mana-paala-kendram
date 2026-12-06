@@ -25,6 +25,7 @@ import {
   canEditDeliveryLog,
   computeMonthlyBill,
   computeMorningDemand,
+  computeSubscriptionDuesSummary,
   getPlannedLitresForDate,
   resolveVendorDeliveryLitres,
   toDateStr,
@@ -375,7 +376,9 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
             const locked = todayLog ? !canEditDeliveryLog(todayLog.markedAt) : false;
             const isPausedToday = plan.overrideType === 'pause' && plan.litres === 0;
             const custBill = computeMonthlyBill(sub, logs, payments, monthPrefix);
+            const custDues = computeSubscriptionDuesSummary(sub, logs, payments);
             const custPay = payments.find((p) => p.subscriptionId === sub.id && p.month === monthPrefix);
+            const priorUnpaid = custDues.unpaidMonths.filter((m) => m.month !== monthPrefix);
 
             return (
               <View key={sub.id} style={styles.houseCard}>
@@ -487,21 +490,21 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
                   <View style={styles.billMiniRow}>
                     <Text style={styles.billMiniText}>
                       {monthPrefix}: ₹{custBill.grossAmount} (
-                      {custPay?.status === 'paid'
+                      {custBill.balanceDue <= 0
                         ? t(lang, 'statusPaid')
                         : custPay?.status === 'confirming'
                           ? t(lang, 'statusConfirming')
                           : `${t(lang, 'statusPending')}: ₹${custBill.balanceDue}`}
                       )
                     </Text>
-                    {custPay?.status !== 'paid' ? (
+                    {custBill.balanceDue > 0 ? (
                       <TouchableOpacity
                         style={styles.confirmCashBtn}
                         onPress={() =>
                           confirmVendorPayment(
                             sub.id,
                             monthPrefix,
-                            custBill.balanceDue || custBill.grossAmount,
+                            custBill.balanceDue,
                             custPay?.mode ?? 'cash'
                           )
                         }
@@ -511,6 +514,23 @@ export const VendorRouteScreen: React.FC<VendorRouteScreenProps> = ({ onOpenSett
                     ) : null}
                   </View>
                 ) : null}
+
+                {priorUnpaid.map((pm) => (
+                  <View key={pm.month} style={styles.billMiniRow}>
+                    <Text style={[styles.billMiniText, { color: COLORS.amberDark }]}>
+                      {pm.month}: {t(lang, 'statusPending')} ₹{pm.balanceDue}
+                      {pm.paymentStatus === 'confirming' ? ` (${t(lang, 'statusConfirming')})` : ''}
+                    </Text>
+                    {pm.balanceDue > 0 ? (
+                      <TouchableOpacity
+                        style={styles.confirmCashBtn}
+                        onPress={() => confirmVendorPayment(sub.id, pm.month, pm.balanceDue, 'cash')}
+                      >
+                        <Text style={styles.confirmCashText}>{t(lang, 'confirmReceivedBtn')}</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                ))}
               </View>
             );
           })

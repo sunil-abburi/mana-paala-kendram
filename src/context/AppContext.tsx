@@ -21,7 +21,13 @@ import {
   EMPTY_SUBSCRIPTIONS,
   EMPTY_VENDORS,
 } from '../data/seedData';
-import { buildPauseRangeDates, canEditDeliveryLog, canModifyForDate } from '../utils/rules';
+import {
+  buildPauseRangeDates,
+  canEditDeliveryLog,
+  canModifyForDate,
+  evaluateSubscriptionCancellation,
+  toDateStr,
+} from '../utils/rules';
 import {
   cloudDeleteMyAccount,
   cloudSendPasswordReset,
@@ -135,6 +141,12 @@ interface AppContextValue extends PersistedState {
   ) => { ok: boolean; dates: string[]; skippedDates: string[] };
   clearOverrideForDate: (subscriptionId: string, targetDateStr: string) => { ok: boolean; reason?: string };
   deactivateSubscription: (subscriptionId: string) => { ok: boolean; error?: string };
+  cancelMySubscription: (subscriptionId: string) => Promise<{
+    ok: boolean;
+    reason?: string;
+    message: string;
+    dueAmount?: number;
+  }>;
   markDelivery: (
     subscriptionId: string,
     dateStr: string,
@@ -156,7 +168,7 @@ interface AppContextValue extends PersistedState {
     landmark: string;
     doorstepLat: number;
     doorstepLng: number;
-  }) => void;
+  }) => { ok: boolean; error?: string };
   recordCustomerUpiPaid: (subscriptionId: string, monthPrefix: string, amount: number, refNote?: string) => void;
   confirmVendorPayment: (subscriptionId: string, monthPrefix: string, amount: number, mode: 'upi' | 'cash') => void;
   saveCloudConfig: (cfg: CloudConfig) => void;
@@ -937,6 +949,96 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
+  const formatCancellationBlockMessage = (
+    eligibility: ReturnType<typeof evaluateSubscriptionCancellation>,
+    lang: Language
+  ): string => {
+    const { reason, dues } = eligibility;
+    if (reason === 'unsynced_records') {
+      return lang === 'te'
+        ? 'ముందుగా ఇంటర్నెట్ ఆన్ చేసి పెండింగ్ సింక్ పూర్తి చేయండి.'
+        : 'Sync pending offline records first before cancelling your subscription.';
+    }
+    if (reason === 'payment_confirming') {
+      return lang === 'te'
+        ? 'మీరు చేసిన చెల్లింపు వ్యాపారి నిర్ధారణ కోసం పెండింగ్‌లో ఉంది. వ్యాపారి నిర్ధారించిన తర్వాత రద్దు చేయవచ్చు.'
+        : 'A payment claim is awaiting vendor confirmation. Ask your vendor to confirm receipt before cancelling.';
+    }
+    const breakdown = dues.unpaidMonths
+      .filter((m) => m.balanceDue > 0)
+      .map((m) => `${m.month}: ₹${m.balanceDue}`)
+      .join(', ');
+    return lang === 'te'
+      ? `సబ్‌స్క్రిప్షన్ రద్దు చేయడానికి ముందు బాకీ ₹${dues.totalBalanceDue} (${breakdown}) చెల్లించి వ్యాపారి ద్వారా నిర్ధారించండి.`
+      : `Clear unpaid dues of ₹${dues.totalBalanceDue} (${breakdown}) and get vendor confirmation before cancelling.`;
+  };
+
+  const cancelMySubscription: AppContextValue['cancelMySubscription'] = async (subscriptionId) => {
+    const sessionNow = stateRef.current.session;
+    const target = stateRef.current.subscriptions.find((s) => s.id === subscriptionId && s.active);
+    if (!sessionNow || !target) {
+      return { ok: false, message: 'Active subscription not found.' };
+    }
+    const isOwner = target.customerId === sessionNow.id || target.customerPhone === sessionNow.phone;
+    if (!isOwner) {
+      return { ok: false, message: 'Only the subscribed customer can cancel this subscription.' };
+    }
+
+    const eligibility = evaluateSubscriptionCancellation(
+      target,
+      stateRef.current.logs,
+      stateRef.current.payments
+    );
+    if (!eligibility.allowed) {
+      return {
+        ok: false,
+        reason: eligibility.reason,
+        dueAmount: eligibility.dues.totalBalanceDue,
+        message: formatCancellationBlockMessage(eligibility, stateRef.current.lang),
+      };
+    }
+
+    const updated: Subscription = { ...target, active: false };
+    const cfg = stateRef.current.cloudConfig;
+    if (isCloudConfigured(cfg)) {
+      const { error } = await pushSubscriptionToCloud(cfg, updated);
+      if (error) {
+        return { ok: false, message: error };
+      }
+    }
+
+    const todayStr = toDateStr(new Date());
+    const futureOverrides = stateRef.current.overrides.filter(
+      (o) => o.subscriptionId === subscriptionId && o.date > todayStr
+    );
+    if (isCloudConfigured(cfg)) {
+      futureOverrides.forEach((o) => {
+        deleteOverrideFromCloud(cfg, subscriptionId, o.date).catch(() => {});
+      });
+    }
+
+    updateState((prev) => ({
+      ...prev,
+      subscriptions: prev.subscriptions.map((s) => (s.id === subscriptionId ? updated : s)),
+      overrides: prev.overrides.filter((o) => !(o.subscriptionId === subscriptionId && o.date > todayStr)),
+    }));
+
+    sendLocalAlert(
+      stateRef.current.lang === 'te' ? 'సబ్‌స్క్రిప్షన్ రద్దు చేయబడింది' : 'Subscription Cancelled',
+      stateRef.current.lang === 'te'
+        ? 'భవిష్యత్ డెలివరీలు ఆపబడ్డాయి. పాత లెక్కలు సురక్షితంగా ఉన్నాయి.'
+        : 'Future milk deliveries stopped. Past billing records remain archived.'
+    ).catch(() => {});
+
+    return {
+      ok: true,
+      message:
+        stateRef.current.lang === 'te'
+          ? 'సబ్‌స్క్రిప్షన్ రద్దు చేయబడింది.'
+          : 'Your subscription has been cancelled.',
+    };
+  };
+
   const markDelivery: AppContextValue['markDelivery'] = (subscriptionId, dateStr, status, litres) => {
     const existing = state.logs.find((l) => l.subscriptionId === subscriptionId && l.date === dateStr);
     const nowIso = new Date().toISOString();
@@ -1027,7 +1129,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     doorstepLng,
   }) => {
     const vendor = state.vendors.find((v) => v.id === vendorId);
-    if (!vendor || !state.session) return;
+    if (!vendor || !state.session) return { ok: false, error: 'Vendor not found.' };
     const rate = milkType === 'buffalo' ? vendor.buffaloRate : vendor.cowRate;
     const cid = state.session.id;
     const myPhone = state.session.phone;
@@ -1037,6 +1139,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const otherVendorActive = state.subscriptions.filter(
       (s) => (s.customerId === cid || s.customerPhone === myPhone) && s.active && s.vendorId !== vendorId
     );
+    for (const oldSub of otherVendorActive) {
+      const eligibility = evaluateSubscriptionCancellation(oldSub, state.logs, state.payments);
+      if (!eligibility.allowed) {
+        return {
+          ok: false,
+          error: formatCancellationBlockMessage(eligibility, state.lang),
+        };
+      }
+    }
     const vendorSubCount = state.subscriptions.filter((s) => s.vendorId === vendorId).length;
 
     const nextSub: Subscription = sameVendorExisting
@@ -1104,6 +1215,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? `${vendor.dairyNameTe} - రోజుకు ${dailyLitres} లీ.`
         : `${vendor.dairyName} - ${dailyLitres}L daily.`
     ).catch(() => {});
+    return { ok: true };
   };
 
   const recordCustomerUpiPaid: AppContextValue['recordCustomerUpiPaid'] = (
@@ -1115,14 +1227,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existingPay = stateRef.current.payments.find(
       (p) => p.subscriptionId === subscriptionId && p.month === monthPrefix
     );
-    if (existingPay?.status === 'paid' || amount <= 0) return;
+    if (existingPay?.status === 'confirming' || amount <= 0) return;
+
+    const totalClaimed =
+      existingPay?.status === 'paid' ? existingPay.amount + amount : amount;
 
     const cloudMode = isCloudConfigured(state.cloudConfig);
     const nextPay: PaymentRecord = {
       id: `pay-${subscriptionId}-${monthPrefix}`,
       subscriptionId,
       month: monthPrefix,
-      amount,
+      amount: totalClaimed,
       mode: 'upi',
       status: 'confirming',
       referenceNote: refNote,
@@ -1157,12 +1272,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     amount,
     mode
   ) => {
+    const existingPay = stateRef.current.payments.find(
+      (p) => p.subscriptionId === subscriptionId && p.month === monthPrefix
+    );
+    const nextAmount = existingPay?.status === 'paid' ? existingPay.amount + amount : amount;
     const cloudMode = isCloudConfigured(state.cloudConfig);
     const nextPay: PaymentRecord = {
       id: `pay-${subscriptionId}-${monthPrefix}`,
       subscriptionId,
       month: monthPrefix,
-      amount,
+      amount: nextAmount,
       mode,
       status: 'paid',
       updatedAt: new Date().toISOString(),
@@ -1218,6 +1337,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         requestMultiDayPause,
         clearOverrideForDate,
         deactivateSubscription,
+        cancelMySubscription,
         markDelivery,
         updateDoorstepLocation,
         subscribeToVendor,

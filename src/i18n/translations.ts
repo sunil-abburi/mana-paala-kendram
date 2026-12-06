@@ -142,6 +142,8 @@ export const TRANSLATIONS: Record<Language, Record<string, string>> = {
     profileTitle: 'My Profile',
     saveProfileBtn: 'Save Profile Changes',
     removeCustomerBtn: 'Remove',
+    cancelSubTitle: 'Cancel Subscription',
+    cancelSubBtn: 'Cancel / End Subscription',
     detectPinBtn: 'Detect PIN',
   },
   te: {
@@ -285,6 +287,8 @@ export const TRANSLATIONS: Record<Language, Record<string, string>> = {
     profileTitle: 'నా ప్రొఫైల్ వివరాలు',
     saveProfileBtn: 'ప్రొఫైల్ అప్‌డేట్ చేయండి',
     removeCustomerBtn: 'తొలగించు',
+    cancelSubTitle: 'సబ్‌స్క్రిప్షన్ రద్దు',
+    cancelSubBtn: 'సబ్‌స్క్రిప్షన్ రద్దు చేయండి',
     detectPinBtn: 'పిన్ గుర్తించు',
   },
 };
